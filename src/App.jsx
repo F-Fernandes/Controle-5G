@@ -2024,6 +2024,8 @@ function AbaAnalises({ dadosF, hojeStr }) {
     };
   }, [dadosF, mesAtual, inicioMes, hojeStr]); // eslint-disable-line
 
+  const PRAZOS = ["constrVenc", "entrVenc", "constrHoje", "entrHoje"];
+  const emDia = PRAZOS.every((k) => A[k].orig.length === 0);
   const CFG = {
     adiantar: {
       titulo: "Priorizar entroncamento", cor: GREEN,
@@ -2092,9 +2094,11 @@ function AbaAnalises({ dadosF, hojeStr }) {
       <div style={{ fontSize: 12, color: TEXT_MUTED, marginBottom: 14 }}>
         Hoje: <b style={{ color: TEXT }}>{formatDateBR(hojeStr)}</b> · mês vigente <b style={{ color: TEXT }}>{rotuloMes}</b> · janela de meta <b style={{ color: TEXT }}>{metasJanela.join(" e ")}</b> · as análises respeitam os filtros do topo
       </div>
-      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", gap: 12, marginBottom: 18 }}>
-        {Object.keys(CFG).map((k) => {
-          const c = CFG[k], ativo = sel === k;
+      <div style={{ display: "flex", alignItems: "center", gap: 10, margin: "4px 2px 10px" }}><span style={{ fontSize: 12, fontWeight: 700, letterSpacing: 0.8, textTransform: "uppercase", color: "#ECEFEC" }}>Oportunidades e priorização</span><span style={{ fontSize: 11, color: "#8B958F", border: "1px solid #8B958F66", borderRadius: 999, padding: "2px 9px" }}>também vai no e-mail diário</span><span style={{ flex: 1, height: 1, background: "rgba(255,255,255,0.1)" }} /></div>
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", gap: 12, marginBottom: 30 }}>
+        {["adiantar","oport","meta","otPend","naoConstruidos"].map((k) => {
+          const c0 = CFG[k], ativo = sel === k;
+          const c = PRAZOS.includes(k) ? { ...c0, cor: A[k].orig.length === 0 ? GREEN : RED } : c0;
           return (
             <button key={k} onClick={() => setSel(k)} className="kpi-glass" style={{ textAlign: "left", cursor: "pointer", position: "relative", overflow: "hidden", borderRadius: 14, padding: "16px 18px", color: TEXT, fontFamily: "inherit",
               background: ativo ? `linear-gradient(155deg, ${c.cor}26, rgba(45,49,55,0.8))` : "linear-gradient(155deg, rgba(54,59,67,0.6), rgba(45,49,55,0.68))",
@@ -2102,10 +2106,34 @@ function AbaAnalises({ dadosF, hojeStr }) {
               <div style={{ position: "absolute", left: 0, right: 0, top: 0, height: 3, background: `linear-gradient(90deg, ${c.cor}, ${c.cor}00)` }} />
               <div style={{ fontSize: 11.5, color: TEXT_MUTED, marginBottom: 6, fontWeight: 600 }}>{c.titulo}</div>
               <div className="num" style={{ fontSize: 30, fontWeight: 700, color: c.cor, textShadow: `0 0 18px ${c.cor}55` }}>{A[k].orig.length}</div>
-              <div style={{ fontSize: 11, color: TEXT_FAINT, marginTop: 2 }}>sites</div>
+              <div style={{ fontSize: 11, color: TEXT_FAINT, marginTop: 2 }}>{PRAZOS.includes(k) && A[k].orig.length === 0 ? "em dia ✓" : "sites"}</div>
             </button>
           );
         })}
+      </div>
+      <div style={{ border: `1.5px dashed ${emDia ? "rgba(50,215,75,0.55)" : "rgba(255,95,85,0.55)"}`, background: `linear-gradient(160deg, ${emDia ? "rgba(50,215,75,0.10)" : "rgba(232,52,58,0.10)"}, ${emDia ? "rgba(50,215,75,0.03)" : "rgba(232,52,58,0.03)"})`, borderRadius: 16, padding: "14px 16px 6px", marginBottom: 22, transition: "all 0.3s" }}>
+        <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 12, flexWrap: "wrap" }}>
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke={emDia ? GREEN : "#FF8A3D"} strokeWidth="2.2" strokeLinecap="round"><circle cx="12" cy="12" r="9" /><path d="M12 7v5l3 2" /></svg>
+          <span style={{ fontSize: 13, fontWeight: 700, letterSpacing: 0.6, color: emDia ? "#9BE8A8" : "#FFB0AA", textTransform: "uppercase" }}>Controle de prazos</span>
+          <span style={{ fontSize: 11, color: emDia ? GREEN : "#FF8A3D", border: `1px solid ${emDia ? GREEN : "#FF8A3D"}66`, borderRadius: 999, padding: "2px 9px" }}>somente no dashboard</span>
+          {emDia && <span style={{ fontSize: 11, fontWeight: 700, color: "#0E1110", background: GREEN, borderRadius: 999, padding: "2px 10px" }}>tudo em dia ✓</span>}
+        </div>
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", gap: 12, marginBottom: 12 }}>
+        {PRAZOS.map((k) => {
+          const c0 = CFG[k], ativo = sel === k;
+          const c = PRAZOS.includes(k) ? { ...c0, cor: A[k].orig.length === 0 ? GREEN : RED } : c0;
+          return (
+            <button key={k} onClick={() => setSel(k)} className="kpi-glass" style={{ textAlign: "left", cursor: "pointer", position: "relative", overflow: "hidden", borderRadius: 14, padding: "16px 18px", color: TEXT, fontFamily: "inherit",
+              background: ativo ? `linear-gradient(155deg, ${c.cor}26, rgba(45,49,55,0.8))` : "linear-gradient(155deg, rgba(54,59,67,0.6), rgba(45,49,55,0.68))",
+              border: `1px solid ${ativo ? c.cor : "rgba(255,255,255,0.08)"}`, boxShadow: ativo ? `0 0 0 1px ${c.cor}55, 0 14px 30px ${c.cor}22` : "0 10px 24px rgba(0,0,0,0.3)" }}>
+              <div style={{ position: "absolute", left: 0, right: 0, top: 0, height: 3, background: `linear-gradient(90deg, ${c.cor}, ${c.cor}00)` }} />
+              <div style={{ fontSize: 11.5, color: TEXT_MUTED, marginBottom: 6, fontWeight: 600 }}>{c.titulo}</div>
+              <div className="num" style={{ fontSize: 30, fontWeight: 700, color: c.cor, textShadow: `0 0 18px ${c.cor}55` }}>{A[k].orig.length}</div>
+              <div style={{ fontSize: 11, color: TEXT_FAINT, marginTop: 2 }}>{PRAZOS.includes(k) && A[k].orig.length === 0 ? "em dia ✓" : "sites"}</div>
+            </button>
+          );
+        })}
+      </div>
       </div>
       <PainelGrafico titulo={atual.titulo} subtitulo={atual.regra}>
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 10, gap: 10, flexWrap: "wrap" }}>
