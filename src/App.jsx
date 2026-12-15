@@ -234,7 +234,19 @@ function parseWorkbookToRows(workbook) {
 
 /* ---------------- App / login ---------------- */
 
+function MarcaDagua() {
+  return (
+    <div aria-hidden="true" style={{ position: "fixed", left: 14, bottom: 10, zIndex: 9999, pointerEvents: "none", userSelect: "none", fontFamily: "'Inter', -apple-system, sans-serif", fontSize: 11.5, letterSpacing: 0.4, color: "rgba(236,239,236,0.42)", textShadow: "0 1px 3px rgba(0,0,0,0.65)" }}>
+      <span style={{ color: "rgba(255,95,85,0.7)", fontWeight: 700, marginRight: 5 }}>BY</span>Fernando Fernandes
+    </div>
+  );
+}
+
 export default function App() {
+  return (<><AppInterno /><MarcaDagua /></>);
+}
+
+function AppInterno() {
   const [usuarios, setUsuarios] = useState(null);
   const [sessao, setSessao] = useState(null);
   const [erroLogin, setErroLogin] = useState("");
@@ -1990,6 +2002,13 @@ function AbaAnalises({ dadosF, hojeStr }) {
       String(r.etapa || "").toUpperCase().trim() === "OT" &&
       metasJanela.includes(String(r.meta || "").toUpperCase().trim()));
     const otPend = dadosF.filter((r) => String(r.etapa || "").toUpperCase().trim() === "OT" && r.sc !== "CONSTRUÍDO" && r.sc !== "CANCELADO" && r.se !== "CANCELADO");
+    const ativo = (r) => r.sc !== "CANCELADO" && r.se !== "CANCELADO";
+    const semReal = (v) => !v || !String(v).trim();
+    const ord = (campo) => (a, b) => (a[campo] || "9999").localeCompare(b[campo] || "9999") || String(a.site).localeCompare(String(b.site));
+    const constrVenc = dadosF.filter((r) => ativo(r) && r.cp && r.cp < hojeStr && semReal(r.cr)).sort(ord("cp"));
+    const entrVenc = dadosF.filter((r) => ativo(r) && r.ep && r.ep < hojeStr && semReal(r.er)).sort(ord("ep"));
+    const constrHoje = dadosF.filter((r) => ativo(r) && r.cp === hojeStr && semReal(r.cr)).sort(ord("site"));
+    const entrHoje = dadosF.filter((r) => ativo(r) && r.ep === hojeStr && semReal(r.er)).sort(ord("site"));
     const naoConstruidos = dadosF.filter((r) => r.sc !== "CONSTRUÍDO" && r.sc !== "CANCELADO" && r.se !== "CANCELADO" && (gabN(r) === "GABINETE OK" || semInfo(r)));
     const porData = (campo) => (a, b) => (a[campo] || "9999").localeCompare(b[campo] || "9999") || a.site.localeCompare(b.site);
     return {
@@ -1997,6 +2016,10 @@ function AbaAnalises({ dadosF, hojeStr }) {
       oport: { orig: [...oport].sort(porData("gabData")), semInfo },
       meta: { orig: [...meta].sort((a, b) => String(a.meta).localeCompare(String(b.meta)) || a.site.localeCompare(b.site)) },
       otPend: { orig: [...otPend].sort((a, b) => String(a.meta || "9999").localeCompare(String(b.meta || "9999")) || (a.cp || "9999").localeCompare(b.cp || "9999") || a.site.localeCompare(b.site)) },
+      constrVenc: { orig: constrVenc },
+      entrVenc: { orig: entrVenc },
+      constrHoje: { orig: constrHoje },
+      entrHoje: { orig: entrHoje },
       naoConstruidos: { orig: [...naoConstruidos].sort((a, b) => String(a.sc).localeCompare(String(b.sc)) || (a.cp || "9999").localeCompare(b.cp || "9999") || a.site.localeCompare(b.site)) },
     };
   }, [dadosF, mesAtual, inicioMes, hojeStr]); // eslint-disable-line
@@ -2022,6 +2045,26 @@ function AbaAnalises({ dadosF, hojeStr }) {
       regra: "Etapa OT (col. AR) · construção diferente de construído (sem cancelados). Sites já em fase de OT que ainda não foram construídos.",
       colunas: [{ key: "site", label: "SITE" }, { key: "cid", label: "Cidade" }, { key: "epo", label: "EPO" }, { key: "sc", label: "Status construção" }, { key: "meta", label: "Meta" }, { key: "etapa", label: "Etapa" }, { key: "gab", label: "Gabinete" }, { key: "cpD", label: "Constr. Plan" }, { key: "epD", label: "Entr. Plan" }, { key: "compConstr", label: "Complemento construção" }],
     },
+    constrVenc: {
+      titulo: "Construção vencida", cor: RED,
+      regra: "Construção Plan anterior a hoje e Construção Real em branco (sem cancelados). Do mais antigo para o mais recente.",
+      colunas: [{ key: "site", label: "SITE" }, { key: "cid", label: "Cidade" }, { key: "epo", label: "EPO" }, { key: "sc", label: "Status construção" }, { key: "cpD", label: "Constr. Plan" }, { key: "atrasoC", label: "Atraso (dias)" }, { key: "gab", label: "Gabinete" }, { key: "compConstr", label: "Complemento construção" }],
+    },
+    entrVenc: {
+      titulo: "Entroncamento vencido", cor: RED,
+      regra: "Entroncamento Plan anterior a hoje e Entroncamento Real em branco (sem cancelados), independente do status de construção. Do mais antigo para o mais recente.",
+      colunas: [{ key: "site", label: "SITE" }, { key: "cid", label: "Cidade" }, { key: "epo", label: "EPO" }, { key: "sc", label: "Status construção" }, { key: "se", label: "Status entroncamento" }, { key: "epD", label: "Entr. Plan" }, { key: "atrasoE", label: "Atraso (dias)" }, { key: "gab", label: "Gabinete" }, { key: "ofE", label: "Ofensor entroncamento" }],
+    },
+    constrHoje: {
+      titulo: "Vence hoje · Construção", cor: "#FF8A3D",
+      regra: "Construção Plan é hoje e Construção Real está em branco. Se não for concluída hoje, amanhã entra em \"Construção vencida\".",
+      colunas: [{ key: "site", label: "SITE" }, { key: "cid", label: "Cidade" }, { key: "epo", label: "EPO" }, { key: "sc", label: "Status construção" }, { key: "cpD", label: "Constr. Plan" }, { key: "gab", label: "Gabinete" }, { key: "compConstr", label: "Complemento construção" }],
+    },
+    entrHoje: {
+      titulo: "Vence hoje · Entroncamento", cor: "#FF8A3D",
+      regra: "Entroncamento Plan é hoje e Entroncamento Real está em branco. Se não for concluído hoje, amanhã entra em \"Entroncamento vencido\".",
+      colunas: [{ key: "site", label: "SITE" }, { key: "cid", label: "Cidade" }, { key: "epo", label: "EPO" }, { key: "sc", label: "Status construção" }, { key: "se", label: "Status entroncamento" }, { key: "epD", label: "Entr. Plan" }, { key: "gab", label: "Gabinete" }, { key: "ofE", label: "Ofensor entroncamento" }],
+    },
     naoConstruidos: {
       titulo: "Não construídos com gabinete liberado", cor: PURPLE,
       regra: "Construção diferente de construído (sem cancelados) · gabinete OK ou SEM INFO. Casos para priorizar a construção.",
@@ -2035,6 +2078,8 @@ function AbaAnalises({ dadosF, hojeStr }) {
       gabD: formatDateBR(r.gabData),
       epD: formatDateBR(r.ep),
       cpD: formatDateBR(r.cp),
+      atrasoC: r.cp ? Math.floor((new Date(hojeStr) - new Date(r.cp)) / 86400000) : null,
+      atrasoE: r.ep ? Math.floor((new Date(hojeStr) - new Date(r.ep)) / 86400000) : null,
       nota: chave === "oport" && A.oport.semInfo(r) ? "Gabinete SEM INFO: também aparece em Priorizar entroncamento" : "",
       ofE: r.ofE || null, meta: r.meta || null,
     };
