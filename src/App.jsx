@@ -683,6 +683,7 @@ function Dashboard({ sessao, onLogout, usuarios, onUsuariosChange }) {
         {sessao.papel === "master" && (
           <PainelUsuarios usuarios={usuarios} onUsuariosChange={onUsuariosChange} sessao={sessao} />
         )}
+        {sessao.papel === "master" && <PainelAlertas />}
         {mensagem && (
           <div className="fade-in" style={{ background: SURFACE, border: `1px solid ${BORDER}`, borderLeft: `3px solid ${GREEN}`, borderRadius: 8, padding: "10px 14px", fontSize: 13, marginBottom: 18, color: TEXT }}>{mensagem}</div>
         )}
@@ -746,6 +747,95 @@ function PainelAdmin({ onPublicar, onAtualizar, carregando, origem }) {
         {carregando ? "Publicando…" : "Publicar planilha para todos"}
       </button>
       <button onClick={onAtualizar} disabled={carregando} className="btn-hover" style={botaoSecundario}>Atualizar visualização</button>
+    </div>
+  );
+}
+
+function PainelAlertas() {
+  const [aberto, setAberto] = useState(false);
+  const [cfg, setCfg] = useState(null);
+  const [emails, setEmails] = useState("");
+  const [feriados, setFeriados] = useState("");
+  const [ativo, setAtivo] = useState(false);
+  const [msg, setMsg] = useState(null); // { tipo: "ok" | "erro", texto }
+  const [ocupado, setOcupado] = useState(false);
+  const [emailTeste, setEmailTeste] = useState("");
+
+  async function carregar() {
+    try {
+      const r = await apiGet("alertas");
+      const c = r ? JSON.parse(r.value) : { ativo: false, destinatarios: [], feriadosExtras: [] };
+      setCfg(c); setAtivo(!!c.ativo);
+      setEmails((c.destinatarios || []).join("\n"));
+      setFeriados((c.feriadosExtras || []).map((d) => formatDateBR(d)).join("\n"));
+    } catch { setMsg({ tipo: "erro", texto: "Não foi possível carregar as configurações." }); }
+  }
+  useEffect(() => { if (aberto && !cfg) carregar(); }, [aberto]); // eslint-disable-line
+
+  const listaEmails = () => emails.split(/[\s,;]+/).map((e) => e.trim().toLowerCase()).filter(Boolean);
+  const listaFeriados = () => feriados.split(/[\s,;]+/).filter(Boolean).map((d) => { const m = d.match(/^(\d{2})\/(\d{2})\/(\d{4})$/); return m ? `${m[3]}-${m[2]}-${m[1]}` : d; });
+
+  async function salvar() {
+    const invalidos = listaEmails().filter((e) => !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e));
+    const feriadosRuins = listaFeriados().filter((d) => !/^\d{4}-\d{2}-\d{2}$/.test(d));
+    if (invalidos.length) { setMsg({ tipo: "erro", texto: `E-mail inválido: ${invalidos.join(", ")}` }); return; }
+    if (feriadosRuins.length) { setMsg({ tipo: "erro", texto: "Feriado em formato inválido. Use dd/mm/aaaa, um por linha." }); return; }
+    setOcupado(true);
+    try {
+      await apiSet("alertas", JSON.stringify({ ativo, destinatarios: listaEmails(), feriadosExtras: listaFeriados() }));
+      setMsg({ tipo: "ok", texto: "Configurações salvas." });
+      await carregar();
+    } catch { setMsg({ tipo: "erro", texto: "Erro ao salvar." }); }
+    setOcupado(false);
+  }
+
+  async function testar() {
+    const para = emailTeste.trim().toLowerCase();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(para)) { setMsg({ tipo: "erro", texto: "Digite um e-mail válido para o teste." }); return; }
+    setOcupado(true); setMsg(null);
+    try {
+      const res = await fetch("/api/alertas", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ acao: "teste", para }) });
+      const j = await res.json();
+      if (!res.ok) setMsg({ tipo: "erro", texto: j.erro || "Falha no envio do teste." });
+      else setMsg({ tipo: "ok", texto: j.enviado ? `Teste enviado para ${para}.` : `Não enviado: ${j.motivo}` });
+    } catch { setMsg({ tipo: "erro", texto: "Falha no envio do teste." }); }
+    setOcupado(false);
+  }
+
+  const ult = cfg && cfg.ultimoEnvio;
+  return (
+    <div style={{ background: SURFACE, border: `1px solid ${BORDER}`, borderLeft: `3px solid ${AMBER}`, borderRadius: 10, padding: "16px 20px", marginBottom: 20 }}>
+      <div style={{ display: "flex", alignItems: "center", gap: 16, flexWrap: "wrap" }}>
+        <div>
+          <div style={{ fontSize: 13, fontWeight: 700, color: TEXT }}>Alertas por e-mail</div>
+          <div style={{ fontSize: 12, color: TEXT_MUTED }}>Resumo diário das análises, enviado automaticamente em dias úteis, por volta das 14h</div>
+        </div>
+        <button onClick={() => setAberto(!aberto)} className="btn-hover" style={botaoSecundario}>{aberto ? "Ocultar" : "Abrir"}</button>
+      </div>
+      {aberto && (
+        <div className="fade-in" style={{ marginTop: 16, display: "grid", gap: 14 }}>
+          {msg && <div style={{ color: msg.tipo === "ok" ? GREEN : RED, fontSize: 12.5 }}>{msg.texto}</div>}
+          <label style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 13, color: TEXT, cursor: "pointer" }}>
+            <input type="checkbox" checked={ativo} onChange={(e) => setAtivo(e.target.checked)} /> Envio automático ligado
+          </label>
+          <div>
+            <div style={{ fontSize: 12, color: TEXT_MUTED, marginBottom: 4 }}>Destinatários (um e-mail por linha)</div>
+            <textarea value={emails} onChange={(e) => setEmails(e.target.value)} rows={5} style={{ ...inputStyle, width: "100%", boxSizing: "border-box", fontFamily: "inherit" }} placeholder="nome@empresa.com.br" />
+          </div>
+          <div>
+            <div style={{ fontSize: 12, color: TEXT_MUTED, marginBottom: 4 }}>Feriados extras sem envio, como municipais e pontes (dd/mm/aaaa, um por linha). Feriados nacionais e fins de semana já ficam de fora.</div>
+            <textarea value={feriados} onChange={(e) => setFeriados(e.target.value)} rows={3} style={{ ...inputStyle, width: "100%", boxSizing: "border-box", fontFamily: "inherit" }} placeholder="25/01/2027" />
+          </div>
+          <div style={{ display: "flex", gap: 10, flexWrap: "wrap", alignItems: "center" }}>
+            <button onClick={salvar} disabled={ocupado} className="btn-hover" style={{ ...botaoSecundario, borderColor: GREEN, color: GREEN }}>{ocupado ? "Aguarde…" : "Salvar configurações"}</button>
+            <input value={emailTeste} onChange={(e) => setEmailTeste(e.target.value)} placeholder="e-mail para teste" style={{ ...inputStyle, width: 220 }} />
+            <button onClick={testar} disabled={ocupado} className="btn-hover" style={botaoSecundario}>Enviar teste agora</button>
+          </div>
+          <div style={{ fontSize: 12, color: TEXT_FAINT }}>
+            {ult ? (ult.ok ? `Último envio automático: ${formatDateBR(ult.data)} para ${ult.destinatarios} pessoa(s).` : `Último envio automático falhou em ${formatDateBR(ult.data)}: ${ult.erro}`) : "Nenhum envio automático feito ainda."}
+          </div>
+        </div>
+      )}
     </div>
   );
 }
