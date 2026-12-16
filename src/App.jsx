@@ -661,6 +661,7 @@ function Dashboard({ sessao, onLogout, usuarios, onUsuariosChange }) {
         table.tbl tr:hover td { background: ${SURFACE_2}; }
       `}</style>
 
+      <div style={{ position: "sticky", top: 0, zIndex: 2000, background: BG }}>
       <div style={{ position: "relative", background: "linear-gradient(180deg, rgba(28,32,30,0.85) 0%, rgba(14,17,16,0.55) 100%)", backdropFilter: "blur(12px)", WebkitBackdropFilter: "blur(12px)", padding: "18px 40px", display: "flex", alignItems: "center", gap: 16, borderBottom: "1px solid rgba(255,255,255,0.07)", overflow: "hidden" }}>
         <div style={{ position: "absolute", top: 0, left: 0, right: 0, height: 2, background: `linear-gradient(90deg, transparent, ${RED}, ${GREEN}, transparent)`, backgroundSize: "200px 100%", animation: "shimmer 5s linear infinite" }} />
         <div style={{ width: 36, height: 36, borderRadius: 10, background: `linear-gradient(145deg, ${RED} 0%, #8E1E19 100%)`, boxShadow: `0 8px 18px ${RED}55, inset 0 1px 0 rgba(255,255,255,0.35), inset 0 -3px 6px rgba(0,0,0,0.35)`, flexShrink: 0, display: "flex", alignItems: "center", justifyContent: "center", fontSize: 12.5, fontWeight: 800, color: "#fff", textShadow: "0 1px 2px rgba(0,0,0,0.4)" }}>5G</div>
@@ -686,6 +687,7 @@ function Dashboard({ sessao, onLogout, usuarios, onUsuariosChange }) {
             color: aba === t.id ? "#FFB0AA" : TEXT_MUTED, fontWeight: aba === t.id ? 700 : 500,
           }}>{t.label}</button>
         ))}
+      </div>
       </div>
 
       <div style={{ padding: "24px 40px 48px", maxWidth: 1400, margin: "0 auto" }}>

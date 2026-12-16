@@ -28,5 +28,21 @@ export function calcularAnalises(rows, hojeStr) {
   const naoConstruidos = rows.filter((r) => r.sc !== "CONSTRUÍDO" && r.sc !== "CANCELADO" && r.se !== "CANCELADO" && (gabN(r) === "GABINETE OK" || semInfo(r)))
     .sort((a, b) => String(a.sc).localeCompare(String(b.sc)) || (a.cp || "9999").localeCompare(b.cp || "9999") || String(a.site).localeCompare(String(b.site)));
 
-  return { metasJanela, priorizar, oport, meta, otPend, naoConstruidos };
+  // Resumo do mês atual (mesmas contas das abas "Construção · Mês" e "Entroncamento · Mês").
+  const resumoMes = (planKey, statusKey, statusOk) => {
+    const doMes = rows.filter((r) => r[planKey] && r[planKey].slice(0, 7) === mesAtual);
+    const cont = {};
+    doMes.forEach((r) => { const k = r[statusKey] || "Sem status"; cont[k] = (cont[k] || 0) + 1; });
+    const status = Object.entries(cont).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+    const concluidos = doMes.filter((r) => r[statusKey] === statusOk).length;
+    return { total: doMes.length, concluidos, pendentes: doMes.length - concluidos, status };
+  };
+  const MESES = ["Jan", "Fev", "Mar", "Abr", "Mai", "Jun", "Jul", "Ago", "Set", "Out", "Nov", "Dez"];
+  const mesResumo = {
+    rotulo: MESES[mes] + "/" + ano,
+    construcao: resumoMes("cp", "sc", "CONSTRUÍDO"),
+    entroncamento: resumoMes("ep", "se", "ENTRONCADO"),
+  };
+
+  return { metasJanela, priorizar, oport, meta, otPend, naoConstruidos, mesResumo };
 }
