@@ -768,9 +768,7 @@ function PainelAdmin({ onPublicar, onAtualizar, carregando, origem }) {
 function PainelAlertas() {
   const [aberto, setAberto] = useState(false);
   const [cfg, setCfg] = useState(null);
-  const [emails, setEmails] = useState("");
-  const [feriados, setFeriados] = useState("");
-  const [ativo, setAtivo] = useState(false);
+  const [f, setF] = useState({ ativo: false, semanalAtivo: false, imediatoAtivo: false, driveAtivo: false, driveUrl: "", emD: "", emS: "", emI: "", feriados: "" });
   const [msg, setMsg] = useState(null); // { tipo: "ok" | "erro", texto }
   const [ocupado, setOcupado] = useState(false);
   const [emailTeste, setEmailTeste] = useState("");
@@ -778,75 +776,135 @@ function PainelAlertas() {
   async function carregar() {
     try {
       const r = await apiGet("alertas");
-      const c = r ? JSON.parse(r.value) : { ativo: false, destinatarios: [], feriadosExtras: [] };
-      setCfg(c); setAtivo(!!c.ativo);
-      setEmails((c.destinatarios || []).join("\n"));
-      setFeriados((c.feriadosExtras || []).map((d) => formatDateBR(d)).join("\n"));
+      const c = r ? JSON.parse(r.value) : {};
+      setCfg(c);
+      setF({
+        ativo: !!c.ativo, semanalAtivo: !!c.semanalAtivo, imediatoAtivo: !!c.imediatoAtivo,
+        driveAtivo: !!(c.drive && c.drive.ativo), driveUrl: (c.drive && c.drive.url) || "",
+        emD: (c.destinatarios || []).join("\n"), emS: (c.destinatariosSemanal || []).join("\n"), emI: (c.destinatariosImediato || []).join("\n"),
+        feriados: (c.feriadosExtras || []).map((d) => formatDateBR(d)).join("\n"),
+      });
     } catch { setMsg({ tipo: "erro", texto: "Não foi possível carregar as configurações." }); }
   }
   useEffect(() => { if (aberto && !cfg) carregar(); }, [aberto]); // eslint-disable-line
 
-  const listaEmails = () => emails.split(/[\s,;]+/).map((e) => e.trim().toLowerCase()).filter(Boolean);
-  const listaFeriados = () => feriados.split(/[\s,;]+/).filter(Boolean).map((d) => { const m = d.match(/^(\d{2})\/(\d{2})\/(\d{4})$/); return m ? `${m[3]}-${m[2]}-${m[1]}` : d; });
+  const lista = (t) => t.split(/[\s,;]+/).map((e) => e.trim().toLowerCase()).filter(Boolean);
+  const listaFeriados = () => f.feriados.split(/[\s,;]+/).filter(Boolean).map((d) => { const m = d.match(/^(\d{2})\/(\d{2})\/(\d{4})$/); return m ? `${m[3]}-${m[2]}-${m[1]}` : d; });
+  const emailOk = (e) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e);
 
   async function salvar() {
-    const invalidos = listaEmails().filter((e) => !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e));
+    const invalidos = [...lista(f.emD), ...lista(f.emS), ...lista(f.emI)].filter((e) => !emailOk(e));
     const feriadosRuins = listaFeriados().filter((d) => !/^\d{4}-\d{2}-\d{2}$/.test(d));
-    if (invalidos.length) { setMsg({ tipo: "erro", texto: `E-mail inválido: ${invalidos.join(", ")}` }); return; }
-    if (feriadosRuins.length) { setMsg({ tipo: "erro", texto: "Feriado em formato inválido. Use dd/mm/aaaa, um por linha." }); return; }
+    if (invalidos.length) { setMsg({ tipo: "erro", texto: `E-mail inválido: ${invalidos.join(", ")}` }); return false; }
+    if (feriadosRuins.length) { setMsg({ tipo: "erro", texto: "Feriado em formato inválido. Use dd/mm/aaaa, um por linha." }); return false; }
+    if (f.driveUrl.trim() && !/^https:\/\//i.test(f.driveUrl.trim())) { setMsg({ tipo: "erro", texto: "O link da planilha deve começar com https://" }); return false; }
     setOcupado(true);
     try {
-      await apiSet("alertas", JSON.stringify({ ativo, destinatarios: listaEmails(), feriadosExtras: listaFeriados() }));
+      await apiSet("alertas", JSON.stringify({
+        ativo: f.ativo, destinatarios: lista(f.emD),
+        semanalAtivo: f.semanalAtivo, destinatariosSemanal: lista(f.emS),
+        imediatoAtivo: f.imediatoAtivo, destinatariosImediato: lista(f.emI),
+        feriadosExtras: listaFeriados(), drive: { ativo: f.driveAtivo, url: f.driveUrl.trim() },
+      }));
       setMsg({ tipo: "ok", texto: "Configurações salvas." });
       await carregar();
-    } catch { setMsg({ tipo: "erro", texto: "Erro ao salvar." }); }
-    setOcupado(false);
+      setOcupado(false);
+      return true;
+    } catch { setMsg({ tipo: "erro", texto: "Erro ao salvar." }); setOcupado(false); return false; }
   }
 
-  async function testar() {
-    const para = emailTeste.trim().toLowerCase();
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(para)) { setMsg({ tipo: "erro", texto: "Digite um e-mail válido para o teste." }); return; }
+  async function chamar(corpo, textoOk) {
     setOcupado(true); setMsg(null);
     try {
-      const res = await fetch("/api/alertas", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ acao: "teste", para }) });
+      const res = await fetch("/api/alertas", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(corpo) });
       const j = await res.json();
-      if (!res.ok) setMsg({ tipo: "erro", texto: j.erro || "Falha no envio do teste." });
-      else setMsg({ tipo: "ok", texto: j.enviado ? `Teste enviado para ${para}.` : `Não enviado: ${j.motivo}` });
-    } catch { setMsg({ tipo: "erro", texto: "Falha no envio do teste." }); }
+      if (!res.ok) setMsg({ tipo: "erro", texto: j.erro || "Falha na operação." });
+      else setMsg(textoOk(j));
+    } catch { setMsg({ tipo: "erro", texto: "Falha na operação." }); }
     setOcupado(false);
   }
 
-  const ult = cfg && cfg.ultimoEnvio;
+  function testar(tipo) {
+    const para = emailTeste.trim().toLowerCase();
+    if (!emailOk(para)) { setMsg({ tipo: "erro", texto: "Digite um e-mail válido no campo de teste." }); return; }
+    chamar({ acao: "teste", tipo, para }, (j) => (j.enviado ? { tipo: "ok", texto: `Teste enviado para ${para}.` } : { tipo: "erro", texto: `Não enviado: ${j.motivo}` }));
+  }
+  function testarLink() {
+    chamar({ acao: "drive-testar", url: f.driveUrl.trim() }, (j) => ({ tipo: "ok", texto: `Link funcionando: ${j.sites} sites encontrados na planilha.` }));
+  }
+  async function sincronizarAgora() {
+    if (!(await salvar())) return;
+    await chamar({ acao: "drive-sincronizar" }, (j) => (j.sincronizado
+      ? { tipo: "ok", texto: j.mudou ? `Planilha lida e publicada: ${j.sites} sites.${j.alerta === "enviado" ? " Alerta imediato enviado." : ""}` : `Planilha lida: ${j.sites} sites, sem diferenças em relação à publicada.` }
+      : { tipo: "erro", texto: `Não sincronizou: ${j.motivo}` }));
+  }
+
+  const situacao = (u, rotulo) => (u ? (u.ok ? `${rotulo}: ${formatDateBR(u.data)} para ${u.destinatarios} pessoa(s).` : `${rotulo} falhou em ${formatDateBR(u.data)}: ${u.erro}`) : `${rotulo}: nada enviado ainda.`);
+  const rotuloCheck = { display: "flex", alignItems: "center", gap: 8, fontSize: 13, color: TEXT, cursor: "pointer", fontWeight: 600 };
+  const caixa = { border: `1px solid ${BORDER}`, borderRadius: 8, padding: "12px 14px", display: "grid", gap: 8 };
+  const area = { ...inputStyle, width: "100%", boxSizing: "border-box", fontFamily: "inherit" };
+  const sync = cfg && cfg.drive && cfg.drive.ultimaSync;
+
   return (
     <div style={{ background: SURFACE, border: `1px solid ${BORDER}`, borderLeft: `3px solid ${AMBER}`, borderRadius: 10, padding: "16px 20px", marginBottom: 20 }}>
       <div style={{ display: "flex", alignItems: "center", gap: 16, flexWrap: "wrap" }}>
         <div>
-          <div style={{ fontSize: 13, fontWeight: 700, color: TEXT }}>Alertas por e-mail</div>
-          <div style={{ fontSize: 12, color: TEXT_MUTED }}>Resumo diário das análises, enviado automaticamente em dias úteis, por volta das 14h</div>
+          <div style={{ fontSize: 13, fontWeight: 700, color: TEXT }}>Alertas por e-mail e planilha automática</div>
+          <div style={{ fontSize: 12, color: TEXT_MUTED }}>E-mail diário (14h), resumo semanal (segunda), alerta imediato ao publicar e leitura da planilha pelo OneDrive</div>
         </div>
         <button onClick={() => setAberto(!aberto)} className="btn-hover" style={botaoSecundario}>{aberto ? "Ocultar" : "Abrir"}</button>
       </div>
       {aberto && (
         <div className="fade-in" style={{ marginTop: 16, display: "grid", gap: 14 }}>
           {msg && <div style={{ color: msg.tipo === "ok" ? GREEN : RED, fontSize: 12.5 }}>{msg.texto}</div>}
-          <label style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 13, color: TEXT, cursor: "pointer" }}>
-            <input type="checkbox" checked={ativo} onChange={(e) => setAtivo(e.target.checked)} /> Envio automático ligado
-          </label>
-          <div>
-            <div style={{ fontSize: 12, color: TEXT_MUTED, marginBottom: 4 }}>Destinatários (um e-mail por linha)</div>
-            <textarea value={emails} onChange={(e) => setEmails(e.target.value)} rows={5} style={{ ...inputStyle, width: "100%", boxSizing: "border-box", fontFamily: "inherit" }} placeholder="nome@empresa.com.br" />
+
+          <div style={caixa}>
+            <label style={rotuloCheck}><input type="checkbox" checked={f.ativo} onChange={(e) => setF({ ...f, ativo: e.target.checked })} /> E-mail diário ligado (dias úteis, ~14h)</label>
+            <div style={{ fontSize: 12, color: TEXT_MUTED }}>Destinatários do e-mail diário (um por linha)</div>
+            <textarea value={f.emD} onChange={(e) => setF({ ...f, emD: e.target.value })} rows={3} style={area} placeholder="nome@empresa.com.br" />
+            <div style={{ fontSize: 12, color: TEXT_FAINT }}>{situacao(cfg && cfg.ultimoEnvio, "Último diário")}</div>
           </div>
+
+          <div style={caixa}>
+            <label style={rotuloCheck}><input type="checkbox" checked={f.semanalAtivo} onChange={(e) => setF({ ...f, semanalAtivo: e.target.checked })} /> Resumo semanal ligado (segunda-feira, ~14h)</label>
+            <div style={{ fontSize: 12, color: TEXT_MUTED }}>Destinatários do resumo semanal (um por linha)</div>
+            <textarea value={f.emS} onChange={(e) => setF({ ...f, emS: e.target.value })} rows={3} style={area} placeholder="nome@empresa.com.br" />
+            <div style={{ fontSize: 12, color: TEXT_FAINT }}>{situacao(cfg && cfg.ultimoSemanal, "Último semanal")}</div>
+          </div>
+
+          <div style={caixa}>
+            <label style={rotuloCheck}><input type="checkbox" checked={f.imediatoAtivo} onChange={(e) => setF({ ...f, imediatoAtivo: e.target.checked })} /> Alerta imediato ligado (quando uma planilha nova é publicada)</label>
+            <div style={{ fontSize: 12, color: TEXT_MUTED }}>Só avisa casos novos: para priorizar, oportunidades e prazos vencidos. Destinatários (um por linha)</div>
+            <textarea value={f.emI} onChange={(e) => setF({ ...f, emI: e.target.value })} rows={3} style={area} placeholder="nome@empresa.com.br" />
+            <div style={{ fontSize: 12, color: TEXT_FAINT }}>{situacao(cfg && cfg.ultimoImediato, "Último alerta imediato")}</div>
+          </div>
+
+          <div style={caixa}>
+            <label style={rotuloCheck}><input type="checkbox" checked={f.driveAtivo} onChange={(e) => setF({ ...f, driveAtivo: e.target.checked })} /> Ler a planilha automaticamente do OneDrive / SharePoint (dias úteis, ~8h e ~14h)</label>
+            <div style={{ fontSize: 12, color: TEXT_MUTED }}>Link de compartilhamento do arquivo (opção "qualquer pessoa com o link pode ver")</div>
+            <input value={f.driveUrl} onChange={(e) => setF({ ...f, driveUrl: e.target.value })} style={area} placeholder="https://...sharepoint.com/..." />
+            <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
+              <button onClick={testarLink} disabled={ocupado || !f.driveUrl.trim()} className="btn-hover" style={botaoSecundario}>Testar link</button>
+              <button onClick={sincronizarAgora} disabled={ocupado || !f.driveUrl.trim()} className="btn-hover" style={botaoSecundario}>Ler e publicar agora</button>
+            </div>
+            <div style={{ fontSize: 12, color: TEXT_FAINT }}>
+              {sync ? (sync.ok ? `Última leitura: ${new Date(sync.quando).toLocaleString("pt-BR")} · ${sync.sites} sites · ${sync.mudou ? "havia mudanças e foi publicada" : "sem mudanças"}.` : `Última leitura falhou (${new Date(sync.quando).toLocaleString("pt-BR")}): ${sync.erro}`) : "Nenhuma leitura automática feita ainda."}
+            </div>
+          </div>
+
           <div>
             <div style={{ fontSize: 12, color: TEXT_MUTED, marginBottom: 4 }}>Feriados extras sem envio, como municipais e pontes (dd/mm/aaaa, um por linha). Feriados nacionais e fins de semana já ficam de fora.</div>
-            <textarea value={feriados} onChange={(e) => setFeriados(e.target.value)} rows={3} style={{ ...inputStyle, width: "100%", boxSizing: "border-box", fontFamily: "inherit" }} placeholder="25/01/2027" />
+            <textarea value={f.feriados} onChange={(e) => setF({ ...f, feriados: e.target.value })} rows={3} style={area} placeholder="25/01/2027" />
           </div>
+
           <div style={{ display: "flex", gap: 10, flexWrap: "wrap", alignItems: "center" }}>
             <button onClick={salvar} disabled={ocupado} className="btn-hover" style={{ ...botaoSecundario, borderColor: GREEN, color: GREEN }}>{ocupado ? "Aguarde…" : "Salvar configurações"}</button>
-            <input value={emailTeste} onChange={(e) => setEmailTeste(e.target.value)} placeholder="e-mail para teste" style={{ ...inputStyle, width: 220 }} />
-            <button onClick={testar} disabled={ocupado} className="btn-hover" style={botaoSecundario}>Enviar teste agora</button>
           </div>
-          <div style={{ fontSize: 12, color: TEXT_FAINT }}>
-            {ult ? (ult.ok ? `Último envio automático: ${formatDateBR(ult.data)} para ${ult.destinatarios} pessoa(s).` : `Último envio automático falhou em ${formatDateBR(ult.data)}: ${ult.erro}`) : "Nenhum envio automático feito ainda."}
+          <div style={{ display: "flex", gap: 10, flexWrap: "wrap", alignItems: "center" }}>
+            <input value={emailTeste} onChange={(e) => setEmailTeste(e.target.value)} placeholder="e-mail para teste" style={{ ...inputStyle, width: 220 }} />
+            <button onClick={() => testar("diario")} disabled={ocupado} className="btn-hover" style={botaoSecundario}>Testar diário</button>
+            <button onClick={() => testar("semanal")} disabled={ocupado} className="btn-hover" style={botaoSecundario}>Testar semanal</button>
+            <button onClick={() => testar("imediato")} disabled={ocupado} className="btn-hover" style={botaoSecundario}>Testar imediato</button>
           </div>
         </div>
       )}
@@ -2213,15 +2271,19 @@ function AbaComparativo({ dadosF, dadosAnteriorF, atualizadoEmAtual, atualizadoE
     );
   }
 
-  const { novos, removidos, alterados, deltaTotais } = useMemo(() => {
+  const { novos, removidos, alterados, novosConstruidos, novosEntroncados, deltaTotais } = useMemo(() => {
     const mAnt = mapaPorSite(dadosAnteriorF);
     const mAtu = mapaPorSite(dadosF);
 
     const novos = [];
     const alterados = [];
+    const novosConstruidos = [];
+    const novosEntroncados = [];
     mAtu.forEach((r, site) => {
       const ant = mAnt.get(site);
       if (!ant) { novos.push(r); return; }
+      if (r.sc === "CONSTRUÍDO" && ant.sc !== "CONSTRUÍDO") novosConstruidos.push({ ...r, de: ant.sc || "—", real: formatDateBR(r.cr) || "—" });
+      if (r.se === "ENTRONCADO" && ant.se !== "ENTRONCADO") novosEntroncados.push({ ...r, de: ant.se || "—", real: formatDateBR(r.er) || "—" });
       const mudancas = [];
       CAMPOS_COMPARAVEIS.forEach((c) => {
         const de = ant[c.key] || null;
@@ -2241,7 +2303,7 @@ function AbaComparativo({ dadosF, dadosAnteriorF, atualizadoEmAtual, atualizadoE
     const entroncadoAtu = dadosF.filter((r) => r.se === "ENTRONCADO").length;
 
     return {
-      novos, removidos, alterados,
+      novos, removidos, alterados, novosConstruidos, novosEntroncados,
       deltaTotais: {
         total: { ant: dadosAnteriorF.length, atu: dadosF.length },
         construido: { ant: construidoAnt, atu: construidoAtu },
@@ -2275,6 +2337,15 @@ function AbaComparativo({ dadosF, dadosAnteriorF, atualizadoEmAtual, atualizadoE
         <KpiCard label="Sites alterados" value={alterados.length} cor={AMBER} />
         <KpiCard label="Sites novos" value={novos.length} cor={GREEN} />
         <KpiCard label="Sites removidos" value={removidos.length} cor={RED} />
+      </div>
+
+      <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 18 }}>
+        <PainelGrafico titulo={`Novos construídos (${novosConstruidos.length})`} subtitulo="Passaram para CONSTRUÍDO desde a última publicação">
+          <Tabela colunas={[{ key: "site", label: "SITE" }, { key: "cid", label: "Cidade" }, { key: "epo", label: "EPO" }, { key: "de", label: "Antes" }, { key: "real", label: "Constr. Real" }]} linhas={novosConstruidos} />
+        </PainelGrafico>
+        <PainelGrafico titulo={`Novos entroncados (${novosEntroncados.length})`} subtitulo="Passaram para ENTRONCADO desde a última publicação">
+          <Tabela colunas={[{ key: "site", label: "SITE" }, { key: "cid", label: "Cidade" }, { key: "epo", label: "EPO" }, { key: "de", label: "Antes" }, { key: "real", label: "Entr. Real" }]} linhas={novosEntroncados} />
+        </PainelGrafico>
       </div>
 
       <PainelGrafico titulo="Sites com alteração" subtitulo="Campos que mudaram desde a última publicação — todos os registros">

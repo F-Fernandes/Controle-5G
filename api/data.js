@@ -1,4 +1,5 @@
 import { upstashGet, upstashSet } from "./_upstash.js";
+import { dispararAlertaImediato } from "./_publicar.js";
 
 const CHAVE = "fibra5g:data";
 
@@ -16,8 +17,11 @@ export default async function handler(req, res) {
         res.status(400).json({ erro: "Campo 'value' (string) é obrigatório." });
         return;
       }
+      const anterior = await upstashGet(CHAVE);
       await upstashSet(CHAVE, valor);
-      res.status(200).json({ ok: true });
+      // Planilha nova publicada: avisa só o que é novidade (se o alerta imediato estiver ligado).
+      const alerta = await dispararAlertaImediato(anterior, valor);
+      res.status(200).json({ ok: true, alerta });
       return;
     }
     res.status(405).json({ erro: "Método não suportado." });

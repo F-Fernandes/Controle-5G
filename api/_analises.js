@@ -44,5 +44,24 @@ export function calcularAnalises(rows, hojeStr) {
     entroncamento: resumoMes("ep", "se", "ENTRONCADO"),
   };
 
-  return { metasJanela, priorizar, oport, meta, otPend, naoConstruidos, mesResumo };
+  // Prazos (mesmas regras dos 4 cartões de "Controle de prazos" do dashboard).
+  const ativo = (r) => r.sc !== "CANCELADO" && r.se !== "CANCELADO";
+  const semReal = (v) => !v || !String(v).trim();
+  const constrVenc = rows.filter((r) => ativo(r) && r.cp && r.cp < hojeStr && semReal(r.cr)).sort(porData("cp"));
+  const entrVenc = rows.filter((r) => ativo(r) && r.ep && r.ep < hojeStr && semReal(r.er)).sort(porData("ep"));
+  const constrHoje = rows.filter((r) => ativo(r) && r.cp === hojeStr && semReal(r.cr)).sort(porData("cp"));
+  const entrHoje = rows.filter((r) => ativo(r) && r.ep === hojeStr && semReal(r.er)).sort(porData("ep"));
+
+  return { metasJanela, priorizar, oport, meta, otPend, naoConstruidos, mesResumo, constrVenc, entrVenc, constrHoje, entrHoje };
+}
+
+// Últimos 7 dias (hoje incluído): sites com data REAL de construção / entroncamento dentro da janela.
+export function calcularSemana(rows, hojeStr) {
+  const d = new Date(hojeStr + "T12:00:00Z");
+  d.setUTCDate(d.getUTCDate() - 7);
+  const ini = d.toISOString().slice(0, 10);
+  const dentro = (v) => v && v >= ini && v <= hojeStr;
+  const construidos = rows.filter((r) => r.sc === "CONSTRUÍDO" && dentro(r.cr)).sort((a, b) => a.cr.localeCompare(b.cr) || String(a.site).localeCompare(String(b.site)));
+  const entroncados = rows.filter((r) => r.se === "ENTRONCADO" && dentro(r.er)).sort((a, b) => a.er.localeCompare(b.er) || String(a.site).localeCompare(String(b.site)));
+  return { ini, fim: hojeStr, construidos, entroncados };
 }
