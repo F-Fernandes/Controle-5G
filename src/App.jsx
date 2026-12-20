@@ -768,7 +768,7 @@ function PainelAdmin({ onPublicar, onAtualizar, carregando, origem }) {
 function PainelAlertas() {
   const [aberto, setAberto] = useState(false);
   const [cfg, setCfg] = useState(null);
-  const [f, setF] = useState({ ativo: false, semanalAtivo: false, imediatoAtivo: false, driveAtivo: false, driveUrl: "", emD: "", emS: "", emI: "", feriados: "" });
+  const [f, setF] = useState({ ativo: false, semanalAtivo: false, imediatoAtivo: false, driveAtivo: false, driveUrl: "", driveAba: "", emD: "", emS: "", emI: "", feriados: "" });
   const [msg, setMsg] = useState(null); // { tipo: "ok" | "erro", texto }
   const [ocupado, setOcupado] = useState(false);
   const [emailTeste, setEmailTeste] = useState("");
@@ -780,7 +780,7 @@ function PainelAlertas() {
       setCfg(c);
       setF({
         ativo: !!c.ativo, semanalAtivo: !!c.semanalAtivo, imediatoAtivo: !!c.imediatoAtivo,
-        driveAtivo: !!(c.drive && c.drive.ativo), driveUrl: (c.drive && c.drive.url) || "",
+        driveAtivo: !!(c.drive && c.drive.ativo), driveUrl: (c.drive && c.drive.url) || "", driveAba: (c.drive && c.drive.aba) || "",
         emD: (c.destinatarios || []).join("\n"), emS: (c.destinatariosSemanal || []).join("\n"), emI: (c.destinatariosImediato || []).join("\n"),
         feriados: (c.feriadosExtras || []).map((d) => formatDateBR(d)).join("\n"),
       });
@@ -804,7 +804,7 @@ function PainelAlertas() {
         ativo: f.ativo, destinatarios: lista(f.emD),
         semanalAtivo: f.semanalAtivo, destinatariosSemanal: lista(f.emS),
         imediatoAtivo: f.imediatoAtivo, destinatariosImediato: lista(f.emI),
-        feriadosExtras: listaFeriados(), drive: { ativo: f.driveAtivo, url: f.driveUrl.trim() },
+        feriadosExtras: listaFeriados(), drive: { ativo: f.driveAtivo, url: f.driveUrl.trim(), aba: f.driveAba.trim() },
       }));
       setMsg({ tipo: "ok", texto: "Configurações salvas." });
       await carregar();
@@ -830,7 +830,7 @@ function PainelAlertas() {
     chamar({ acao: "teste", tipo, para }, (j) => (j.enviado ? { tipo: "ok", texto: `Teste enviado para ${para}.` } : { tipo: "erro", texto: `Não enviado: ${j.motivo}` }));
   }
   function testarLink() {
-    chamar({ acao: "drive-testar", url: f.driveUrl.trim() }, (j) => ({ tipo: "ok", texto: `Link funcionando: ${j.sites} sites encontrados na planilha.` }));
+    chamar({ acao: "drive-testar", url: f.driveUrl.trim(), aba: f.driveAba.trim() }, (j) => ({ tipo: "ok", texto: `Link funcionando: ${j.sites} sites encontrados na planilha.` }));
   }
   async function sincronizarAgora() {
     if (!(await salvar())) return;
@@ -883,6 +883,8 @@ function PainelAlertas() {
             <label style={rotuloCheck}><input type="checkbox" checked={f.driveAtivo} onChange={(e) => setF({ ...f, driveAtivo: e.target.checked })} /> Ler a planilha automaticamente do OneDrive / SharePoint (dias úteis, ~8h e ~14h)</label>
             <div style={{ fontSize: 12, color: TEXT_MUTED }}>Link de compartilhamento do arquivo (opção "qualquer pessoa com o link pode ver")</div>
             <input value={f.driveUrl} onChange={(e) => setF({ ...f, driveUrl: e.target.value })} style={area} placeholder="https://...sharepoint.com/..." />
+            <div style={{ fontSize: 12, color: TEXT_MUTED }}>Nome da aba com os dados (deixe vazio para usar a primeira aba)</div>
+            <input value={f.driveAba} onChange={(e) => setF({ ...f, driveAba: e.target.value })} style={area} placeholder="Ex.: Base 5G" />
             <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
               <button onClick={testarLink} disabled={ocupado || !f.driveUrl.trim()} className="btn-hover" style={botaoSecundario}>Testar link</button>
               <button onClick={sincronizarAgora} disabled={ocupado || !f.driveUrl.trim()} className="btn-hover" style={botaoSecundario}>Ler e publicar agora</button>

@@ -38,7 +38,7 @@ export async function sincronizarDrive({ manual = false } = {}) {
   if (!manual && !(d.ativo && d.url)) return { sincronizado: false, motivo: "leitura automática desligada" };
   if (!d.url) return { sincronizado: false, motivo: "nenhum link cadastrado" };
   try {
-    const rows = await baixarPlanilha(d.url);
+    const rows = await baixarPlanilha(d.url, d.aba);
     const r = await publicarRows(rows);
     const info = { quando: new Date().toISOString(), ok: true, sites: rows.length, mudou: r.mudou, alerta: r.alerta ? (r.alerta.enviado ? "enviado" : r.alerta.motivo || r.alerta.erro || "") : "" };
     await salvarCampo("drive", { ...d, ultimaSync: info });

@@ -42,8 +42,19 @@ function cleanCoord(v, tipo) {
   return n >= -74 && n <= -34 ? n : null;
 }
 
-function parseWorkbookToRows(workbook) {
-  const sheet = workbook.Sheets[workbook.SheetNames[0]];
+const norm = (t) => String(t || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim().toLowerCase();
+
+// Sem nome de aba: usa a primeira. Com nome: procura a aba (sem diferenciar maiúsculas/acentos) ou avisa quais existem.
+function escolherAba(workbook, aba) {
+  const nomes = workbook.SheetNames || [];
+  if (!aba || !String(aba).trim()) return nomes[0];
+  const achada = nomes.find((n) => norm(n) === norm(aba));
+  if (!achada) throw new Error(`Não encontrei a aba "${String(aba).trim()}" na planilha. Abas existentes: ${nomes.map((n) => `"${n}"`).join(", ")}.`);
+  return achada;
+}
+
+function parseWorkbookToRows(workbook, aba) {
+  const sheet = workbook.Sheets[escolherAba(workbook, aba)];
   const linhas = XLSX.utils.sheet_to_json(sheet, { header: 1, raw: true, defval: null });
   const rows = [];
   linhas.slice(1).forEach((l) => {
@@ -102,13 +113,13 @@ async function tentar(u) {
 }
 
 // Baixa o .xlsx do link compartilhado e devolve as linhas já tratadas.
-export async function baixarPlanilha(url) {
+export async function baixarPlanilha(url, aba) {
   if (!/^https:\/\//i.test(url || "")) throw new Error("Cole o link completo (começando com https://).");
   let r = await tentar(url);
   if (!r.buf) r = await tentar(comDownload(r.url || url)) .then((x) => (x.buf ? x : r));
   if (!r.buf) throw new Error("Não consegui baixar o Excel por esse link: " + r.erro + ". Confira se o link é de 'qualquer pessoa com o link'.");
   const wb = XLSX.read(r.buf, { type: "buffer", cellDates: true });
-  const rows = parseWorkbookToRows(wb);
-  if (rows.length < 10) throw new Error(`O arquivo baixado tem só ${rows.length} linha(s); parece não ser a planilha correta.`);
+  const rows = parseWorkbookToRows(wb, aba);
+  if (rows.length < 10) throw new Error(`O arquivo baixado tem só ${rows.length} linha(s); confira o nome da aba e o link.`);
   return rows;
 }

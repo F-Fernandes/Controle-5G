@@ -32,7 +32,7 @@ export default async function handler(req, res) {
         if (body.acao === "drive-testar") {
           const cfg = await lerConfig();
           const url = String(body.url || cfg.drive.url || "");
-          const rows = await baixarPlanilha(url);
+          const rows = await baixarPlanilha(url, String(body.aba !== undefined ? body.aba : cfg.drive.aba || "").trim());
           res.status(200).json({ ok: true, sites: rows.length });
           return;
         }
@@ -56,7 +56,7 @@ export default async function handler(req, res) {
         semanalAtivo: !!c.semanalAtivo, destinatariosSemanal: limpar(c.destinatariosSemanal),
         imediatoAtivo: !!c.imediatoAtivo, destinatariosImediato: limpar(c.destinatariosImediato),
         feriadosExtras: [...new Set(feriados)],
-        drive: { ...atual.drive, ativo: !!(c.drive && c.drive.ativo), url },
+        drive: { ...atual.drive, ativo: !!(c.drive && c.drive.ativo), url, aba: String((c.drive && c.drive.aba) || "").trim().slice(0, 80) },
       }));
       res.status(200).json({ ok: true });
       return;
