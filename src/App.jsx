@@ -598,8 +598,8 @@ function Dashboard({ sessao, onLogout, usuarios, onUsuariosChange }) {
   const anoPadrao = anos.includes("2026") ? ["2026"] : [];
   const [f, setF] = useState({ ano: anoPadrao, epo: [], qrm: [], cid: [], sc: [], etapa: [], gab: [], sdca: [], capex: [], se: [], comp: [] });
 
-  const aplicarFiltro = useCallback((lista) => lista.filter((r) =>
-    (f.ano.length === 0 || f.ano.includes(r.ano)) &&
+  const aplicarFiltro = useCallback((lista, ignorarAno = false) => lista.filter((r) =>
+    (ignorarAno || f.ano.length === 0 || f.ano.includes(r.ano)) &&
     (f.epo.length === 0 || f.epo.includes(r.epo)) &&
     (f.qrm.length === 0 || f.qrm.includes(r.qrm)) &&
     (f.cid.length === 0 || f.cid.includes(r.cid)) &&
@@ -613,12 +613,14 @@ function Dashboard({ sessao, onLogout, usuarios, onUsuariosChange }) {
   ), [f]);
 
   const dadosF = useMemo(() => aplicarFiltro(dados), [dados, aplicarFiltro]);
+  // Mesmos filtros do topo, menos "Ano de implantação" (as abas Construção/Entroncamento · Ano usam o Ano de referência).
+  const dadosSemAno = useMemo(() => aplicarFiltro(dados, true), [dados, aplicarFiltro]);
   const dadosAnteriorF = useMemo(() => (dadosAnterior ? aplicarFiltro(dadosAnterior) : null), [dadosAnterior, aplicarFiltro]);
 
   const hojeStr = new Date().toISOString().slice(0, 10);
   const anosFiltro = f.ano.length ? f.ano.map((a) => parseInt(a, 10)) : null;
 
-  const ctx = { dadosF, dadosTodos: dados, hojeStr, anosFiltro, epos, sessao, dadosAnteriorF, atualizadoEmAtual, atualizadoEmAnterior };
+  const ctx = { dadosF, dadosSemAno, dadosTodos: dados, hojeStr, anosFiltro, epos, sessao, dadosAnteriorF, atualizadoEmAtual, atualizadoEmAnterior };
 
   return (
     <div className="app-bg" style={{ fontFamily: "'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif", color: TEXT, minHeight: "100vh", position: "relative" }}>
@@ -1248,7 +1250,7 @@ function useMemoLike(rows, keyFn) {
 
 /* ---------------- Aba: Construção/Entroncamento · Ano ---------------- */
 
-function AbaAno({ dadosF, anosFiltro, epos, tipo }) {
+function AbaAno({ dadosSemAno, hojeStr, tipo }) {
   const planKey = tipo === "construcao" ? "cp" : "ep";
   const realStatusKey = tipo === "construcao" ? "sc" : "se";
   const realStatusOk = tipo === "construcao" ? "CONSTRUÍDO" : "ENTRONCADO";
@@ -1260,28 +1262,40 @@ function AbaAno({ dadosF, anosFiltro, epos, tipo }) {
   const alternarCol = (i, t) => altCol(`${i}|${t}`);
   const limparTudo = () => { limpCol(); limpStatus(); limpEpoA(); };
 
+  // Ano de referência: todos os anos que existem nas datas Plan; sai selecionado o ano atual.
+  const anoAtualSistema = parseInt(hojeStr.slice(0, 4), 10);
+  const anosDisponiveis = useMemo(() => {
+    const set = new Set(dadosSemAno.map((r) => yearOf(r[planKey])).filter((a) => a !== null && a !== undefined && !Number.isNaN(a)));
+    set.add(anoAtualSistema);
+    return [...set].sort((a, b) => a - b);
+  }, [dadosSemAno, planKey]); // eslint-disable-line
+  const [anoRef, setAnoRef] = useState(anoAtualSistema);
+  useEffect(() => { if (!anosDisponiveis.includes(anoRef)) setAnoRef(anosDisponiveis.includes(anoAtualSistema) ? anoAtualSistema : anosDisponiveis[anosDisponiveis.length - 1]); }, [anosDisponiveis]); // eslint-disable-line
+  useEffect(() => { limpCol(); limpStatus(); limpEpoA(); }, [anoRef]); // eslint-disable-line
+  const dadosF = useMemo(() => dadosSemAno.filter((r) => r[planKey] && yearOf(r[planKey]) === anoRef), [dadosSemAno, anoRef, planKey]);
+
   const serie = useMemo(() => {
     const meses = MESES.map((label) => ({ mes: label, Plan: 0, Real: 0 }));
     dadosF.forEach((r) => {
       const pi = monthIndex(r[planKey]);
-      if (pi !== null && (anosFiltro === null || anosFiltro.includes(yearOf(r[planKey])))) {
+      if (pi !== null) {
         meses[pi].Plan += 1;
         if (r[realStatusKey] === realStatusOk) meses[pi].Real += 1;
       }
     });
     return meses;
-  }, [dadosF, anosFiltro]); // eslint-disable-line
+  }, [dadosF]); // eslint-disable-line
 
   const totalNoAno = serie.reduce((a, m) => a + m.Plan, 0);
   const realNoAno = serie.reduce((a, m) => a + m.Real, 0);
   const statusRanking = useMemoLike(dadosF, (r) => r[realStatusKey] || "Sem status");
   const epoRanking = useMemoLike(dadosF, (r) => r.epo);
-  const totalComPlan = dadosF.filter((r) => r[planKey]).length;
+  const totalComPlan = dadosF.length;
   const temSel = selCol.length + selStatus.length + selEpoA.length > 0;
   const passaCol = (r) => {
     if (!selCol.length) return true;
     const pi = monthIndex(r[planKey]);
-    if (pi === null || !(anosFiltro === null || anosFiltro.includes(yearOf(r[planKey])))) return false;
+    if (pi === null) return false;
     return selCol.some((k) => { const [i, t] = k.split("|"); return pi === Number(i) && (t === "Plan" || r[realStatusKey] === realStatusOk); });
   };
   const baseTabela = dadosF.filter((r) => r[planKey] && passaCol(r) && (!selStatus.length || selStatus.includes(r[realStatusKey] || "Sem status")) && (!selEpoA.length || selEpoA.includes(r.epo)));
@@ -1295,6 +1309,12 @@ function AbaAno({ dadosF, anosFiltro, epos, tipo }) {
 
   return (
     <div>
+      <div style={{ display: "flex", alignItems: "center", gap: 14, marginBottom: 18, flexWrap: "wrap" }}>
+        <FiltroSelect label="Ano de referência" value={String(anoRef)} onChange={(v) => setAnoRef(parseInt(v, 10))} options={anosDisponiveis.map((a) => String(a))} />
+        <div style={{ fontSize: 12, color: TEXT_MUTED }}>
+          Exibindo todos os sites com data Plan em <b style={{ color: TEXT }}>{anoRef}</b> · o filtro "Ano de implantação" do topo não se aplica a esta aba
+        </div>
+      </div>
       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(140px, 1fr))", gap: 12, marginBottom: 18 }}>
         <KpiCard label="Sites no ano (Plan)" value={totalNoAno} />
         <KpiCard label={tituloReal} value={realNoAno} sub={pct(realNoAno, totalNoAno) + " do planejado"} cor={GREEN} />
