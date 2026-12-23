@@ -1389,6 +1389,8 @@ const anelValido = (a) => a && !["Não informado", "-", "—"].includes(String(a
 
 function AbaPrioridade({ dadosSemAno, dadosTodos, hojeStr }) {
   const [n, setN] = useState(3);
+  const [janela, setJanela] = useState("3");
+  const [busca, setBusca] = useState("");
   const [selClasse, altClasse, limpClasse] = useSelecao();
   const [selEtapa, altEtapa, limpEtapa] = useSelecao();
   const [siteSel, setSiteSel] = useState(null);
@@ -1410,13 +1412,25 @@ function AbaPrioridade({ dadosSemAno, dadosTodos, hojeStr }) {
         anelTot = irmaos.length;
         anelAptos = irmaos.filter((x) => x.sc !== "CONSTRUÍDO" && prioClassificar(x, hojeStr, n).classe === "antecipar").length;
       }
-      return { r, ...c, prio: prioEtapa(r), anelTot, anelAptos };
-    }).sort((a, b) => (ordemClasse[a.classe] - ordemClasse[b.classe]) || (a.prio - b.prio) || ((b.diff ?? -99) - (a.diff ?? -99)) || String(a.r.site).localeCompare(String(b.r.site)));
+      const atrasado = r.cp < hojeStr;
+      const grp = atrasado ? "0" : r.cp.slice(0, 7);
+      const offMes = atrasado ? -1 : mesesEntreDatas(hojeStr, r.cp);
+      return { r, ...c, prio: prioEtapa(r), anelTot, anelAptos, atrasado, grp, offMes };
+    }).sort((a, b) => a.grp.localeCompare(b.grp) || (ordemClasse[a.classe] - ordemClasse[b.classe]) || (a.prio - b.prio) || ((b.diff ?? -99) - (a.diff ?? -99)) || String(a.r.site).localeCompare(String(b.r.site)));
   }, [dadosSemAno, dadosTodos, hojeStr, n]);
 
-  const contagem = (id) => cand.filter((x) => x.classe === id).length;
-  const filtrados = cand.filter((x) => (!selClasse.length || selClasse.includes(x.classe)) && (!selEtapa.length || selEtapa.includes(String(x.prio))));
-  const mostrados = filtrados.slice(0, 300);
+  // Janela de meses (mês atual incluído) + busca por site ou anel. A busca ignora a janela.
+  const termo = busca.trim().toUpperCase();
+  const base = cand.filter((x) => {
+    if (termo) return String(x.r.site).toUpperCase().includes(termo) || String(x.r.anel || "").toUpperCase().includes(termo);
+    return janela === "todos" || x.atrasado || x.offMes < parseInt(janela, 10);
+  });
+  const foraJanela = termo ? 0 : cand.length - base.length;
+  const contagem = (id) => base.filter((x) => x.classe === id).length;
+  const filtrados = base.filter((x) => (!selClasse.length || selClasse.includes(x.classe)) && (!selEtapa.length || selEtapa.includes(String(x.prio))));
+  const mostrados = filtrados.slice(0, 400);
+  const nomeGrp = (g) => (g === "0" ? "Atrasados (construção Plan antes de hoje)" : `${MESES[parseInt(g.slice(5, 7), 10) - 1]}/${g.slice(0, 4)}`);
+  const resumoGrp = (g) => { const it = mostrados.filter((x) => x.grp === g); const c = (id) => it.filter((x) => x.classe === id).length; return { total: it.length, txt: PRIO_CLASSES.map((k) => `${c(k.id)} ${k.label.toLowerCase()}`).join(" · ") }; };
   const sel = siteSel ? cand.find((x) => x.r.site === siteSel) : null;
 
   // Anel do site aberto: todos os sites (menos cancelados), ignorando os filtros do topo.
@@ -1451,9 +1465,15 @@ function AbaPrioridade({ dadosSemAno, dadosTodos, hojeStr }) {
     <div>
       <div style={{ display: "flex", alignItems: "center", gap: 14, marginBottom: 14, flexWrap: "wrap" }}>
         <FiltroSelect label="Diferença mínima gabinete → construção" value={String(n)} onChange={(v) => setN(parseInt(v, 10))} options={[1, 2, 3, 4, 5, 6, 8, 10, 12].map(String)} renderLabel={(v) => `${v} ${v === "1" ? "mês" : "meses"}`} />
+        <FiltroSelect label="Ver planejamento dos próximos" value={janela} onChange={setJanela} options={["todos", "1", "2", "3", "4", "5", "6", "9", "12"]} renderLabel={(v) => (v === "todos" ? "Todos os meses" : `${v} ${v === "1" ? "mês" : "meses"}`)} />
+        <div>
+          <div style={{ fontSize: 11, color: TEXT_MUTED, marginBottom: 4 }}>Buscar site ou anel</div>
+          <input placeholder="Ex.: SMAIA03 ou SMAIAR2" value={busca} onChange={(e) => setBusca(e.target.value)} style={{ ...inputStyle, width: 230 }} />
+        </div>
         <button onClick={baixar} className="btn-hover" style={botaoSecundario}>Exportar lista (CSV)</button>
         <div style={{ fontSize: 12, color: TEXT_MUTED, flex: 1, minWidth: 260 }}>
           Candidatos: sites em <b style={{ color: TEXT }}>Análise Projeto</b> ou <b style={{ color: TEXT }}>Atuando</b>, sem cancelados. Respeita EPO e demais filtros do topo, menos o Ano de implantação. A diferença é calculada em meses entre a data do gabinete (pronto = hoje) e a construção Plan.
+          {" "}A janela conta a partir do mês atual pela construção Plan; atrasados aparecem sempre no topo. {termo ? "Busca ativa: a janela é ignorada." : foraJanela > 0 ? `${foraJanela} site(s) com construção depois da janela ficam fora da lista.` : ""}
         </div>
       </div>
 
@@ -1473,13 +1493,20 @@ function AbaPrioridade({ dadosSemAno, dadosTodos, hojeStr }) {
         {(selClasse.length > 0 || selEtapa.length > 0) && <button onClick={() => { limpClasse(); limpEtapa(); }} className="btn-hover" style={botaoSecundario}>Limpar filtros</button>}
       </div>
 
-      <PainelGrafico titulo={`Sites candidatos (${filtrados.length})`} subtitulo={`Clique em um site para ver o anel inteiro, o mapa e o status de cada site${filtrados.length > 300 ? " · mostrando os 300 primeiros" : ""}`}>
+      <PainelGrafico titulo={`Sites candidatos (${filtrados.length})`} subtitulo={`Clique em um site para ver o anel inteiro, o mapa e o status de cada site${filtrados.length > 400 ? " · mostrando os 400 primeiros" : ""}`}>
         <div style={{ maxHeight: 460, overflow: "auto", border: `1px solid ${BORDER}`, borderRadius: 8 }}>
           <table className="tbl" style={{ width: "max-content", minWidth: "100%" }}>
             <thead><tr>{["Prior.", "Classificação", "SITE", "Cidade", "EPO", "Etapa", "Status constr.", "Constr. Plan", "Gabinete", "Dif. (meses)", "Anel", "Aptos no anel"].map((h) => <th key={h} style={{ whiteSpace: "nowrap" }}>{h}</th>)}</tr></thead>
             <tbody>
-              {mostrados.map((x) => (
-                <tr key={x.r.site} onClick={() => setSiteSel(x.r.site)} style={{ cursor: "pointer", background: siteSel === x.r.site ? "rgba(255,255,255,0.07)" : "transparent" }}>
+              {mostrados.map((x, i) => (
+                <React.Fragment key={x.r.site}>
+                {(i === 0 || mostrados[i - 1].grp !== x.grp) && (
+                  <tr><td colSpan={12} style={{ background: "rgba(255,255,255,0.05)", fontWeight: 700, color: x.grp === "0" ? RED : TEXT, padding: "8px 10px" }}>
+                    {nomeGrp(x.grp)} · {resumoGrp(x.grp).total} site(s)
+                    <span style={{ fontWeight: 400, color: TEXT_MUTED, marginLeft: 10, fontSize: 12 }}>{resumoGrp(x.grp).txt}</span>
+                  </td></tr>
+                )}
+                <tr onClick={() => setSiteSel(x.r.site)} style={{ cursor: "pointer", background: siteSel === x.r.site ? "rgba(255,255,255,0.07)" : "transparent" }}>
                   <td>{x.prio}ª</td>
                   <td style={{ whiteSpace: "nowrap" }}><Etq classe={x.classe} /></td>
                   <td style={{ whiteSpace: "nowrap", fontWeight: 600 }}>{x.r.site}</td>
@@ -1493,6 +1520,7 @@ function AbaPrioridade({ dadosSemAno, dadosTodos, hojeStr }) {
                   <td style={{ whiteSpace: "nowrap" }}>{anelValido(x.r.anel) ? x.r.anel : "Sem anel"}</td>
                   <td style={{ whiteSpace: "nowrap" }}>{x.anelAptos} de {x.anelTot}</td>
                 </tr>
+                </React.Fragment>
               ))}
               {mostrados.length === 0 && <tr><td colSpan={12} style={{ color: TEXT_FAINT, textAlign: "center", padding: 16 }}>Nenhum site com esses filtros.</td></tr>}
             </tbody>
