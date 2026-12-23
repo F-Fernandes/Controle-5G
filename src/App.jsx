@@ -1188,59 +1188,93 @@ function Tabela({ colunas, linhas, largo, altura }) {
 
 /* ---------------- Aba: Consolidado Geral ---------------- */
 
-function AbaConsolidado({ dadosF }) {
-  const total = dadosF.length;
-  const construido = dadosF.filter((r) => r.sc === "CONSTRUÍDO").length;
-  const entroncado = dadosF.filter((r) => r.se === "ENTRONCADO").length;
-  const pendConstrucao = dadosF.filter((r) => ["ANÁLISE PROJETO", "PENDENTE PROJETO", "ATUANDO"].includes(r.sc)).length;
-  const pendEntroncamento = dadosF.filter((r) => r.se === "PENDENTE").length;
-  const pendLicenciamento = dadosF.filter((r) => r.gab === "PENDENTE").length;
-  const pendProjeto = dadosF.filter((r) => r.sc === "PENDENTE PROJETO").length;
+// Filtro cruzado (estilo Power BI): cada gráfico mostra os dados filtrados pelas seleções dos OUTROS gráficos;
+// dentro do mesmo gráfico as seleções somam (OU); entre gráficos se combinam (E).
+function filtrarCruzado(rows, dims, exceto) {
+  return rows.filter((r) => dims.every((d) => d.key === exceto || !d.sel.length || d.pred(r, d.sel)));
+}
+const GAB_CORES = { "GABINETE OK": GREEN, PENDENTE: AMBER, "SEM INFO": TEXT_FAINT };
 
-  const epoRanking = useMemoLike(dadosF, (r) => r.epo);
-  const statusRanking = useMemoLike(dadosF, (r) => r.sc || "Sem status");
+
+function AbaConsolidado({ dadosF }) {
   const [selEpo, altEpo, limpEpo] = useSelecao();
   const [selSc, altSc, limpSc] = useSelecao();
+  const [selGab, altGab, limpGab] = useSelecao();
   const [selAnel, altAnel, limpAnel] = useSelecao();
-  const ANEIS = { construido: (r) => r.sc === "CONSTRUÍDO", entroncado: (r) => r.se === "ENTRONCADO", pendprojeto: (r) => r.sc === "PENDENTE PROJETO" };
-  const ROT_ANEL = { construido: "Construído", entroncado: "Entroncado", pendprojeto: "Pend. Projeto" };
-  const temSel = selEpo.length + selSc.length + selAnel.length > 0;
-  const baseDet = temSel
-    ? dadosF.filter((r) => (!selEpo.length || selEpo.includes(r.epo)) && (!selSc.length || selSc.includes(r.sc || "Sem status")) && (!selAnel.length || selAnel.some((k) => ANEIS[k](r))))
-    : dadosF;
-  const detalheSites = baseDet.slice(0, 100);
+  const ANEIS = {
+    construido: (r) => r.sc === "CONSTRUÍDO",
+    entroncado: (r) => r.se === "ENTRONCADO",
+    pendprojeto: (r) => r.sc === "PENDENTE PROJETO",
+    construidogab: (r) => r.sc === "CONSTRUÍDO" && r.gab === "PENDENTE",
+  };
+  const ROT_ANEL = { construido: "Construído", entroncado: "Entroncado", pendprojeto: "Pend. Projeto", construidogab: "Construído c/ gabinete pendente" };
+  const dims = [
+    { key: "epo", sel: selEpo, pred: (r, s) => s.includes(r.epo) },
+    { key: "sc", sel: selSc, pred: (r, s) => s.includes(r.sc || "Sem status") },
+    { key: "gab", sel: selGab, pred: (r, s) => s.includes(r.gab || "Sem status") },
+    { key: "anel", sel: selAnel, pred: (r, s) => s.some((k) => ANEIS[k](r)) },
+  ];
+  const temSel = dims.some((d) => d.sel.length);
+  const base = filtrarCruzado(dadosF, dims);
+  const semAnel = filtrarCruzado(dadosF, dims, "anel");
+
+  const total = base.length;
+  const construido = base.filter(ANEIS.construido).length;
+  const entroncado = base.filter(ANEIS.entroncado).length;
+  const pendConstrucao = base.filter((r) => ["ANÁLISE PROJETO", "PENDENTE PROJETO", "ATUANDO"].includes(r.sc)).length;
+  const pendEntroncamento = base.filter((r) => r.se === "PENDENTE").length;
+  const pendLicenciamento = base.filter((r) => r.gab === "PENDENTE").length;
+  const pendProjeto = base.filter(ANEIS.pendprojeto).length;
+  const construidoGabPend = base.filter(ANEIS.construidogab).length;
+
+  // Anéis: cada um é calculado sobre os dados filtrados pelos outros gráficos (não pela própria seleção de anéis).
+  const aTotal = semAnel.length;
+  const aConstruido = semAnel.filter(ANEIS.construido).length;
+  const aEntroncado = semAnel.filter(ANEIS.entroncado).length;
+  const aPendProjeto = semAnel.filter(ANEIS.pendprojeto).length;
+  const aConstrGab = semAnel.filter(ANEIS.construidogab).length;
+
+  const epoRanking = countBy(filtrarCruzado(dadosF, dims, "epo"), (r) => r.epo);
+  const statusRanking = countBy(filtrarCruzado(dadosF, dims, "sc"), (r) => r.sc || "Sem status");
+  const gabRanking = countBy(filtrarCruzado(dadosF, dims, "gab"), (r) => r.gab || "Sem status");
+  const detalheSites = base.slice(0, 100);
   const chips = [
     ...selEpo.map((e) => ({ label: `EPO: ${e}`, rm: () => altEpo(e) })),
     ...selSc.map((e) => ({ label: `Status: ${e}`, rm: () => altSc(e) })),
+    ...selGab.map((e) => ({ label: `Gabinete: ${e}`, rm: () => altGab(e) })),
     ...selAnel.map((k) => ({ label: ROT_ANEL[k], rm: () => altAnel(k) })),
   ];
-  const limparTudo = () => { limpEpo(); limpSc(); limpAnel(); };
+  const limparTudo = () => { limpEpo(); limpSc(); limpGab(); limpAnel(); };
+  const anel = (k) => ({ ativo: selAnel.includes(k), dim: selAnel.length > 0 && !selAnel.includes(k), onClick: () => altAnel(k) });
 
   return (
     <div>
+      <ChipsSelecao chips={chips} onLimpar={limparTudo} />
       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(140px, 1fr))", gap: 12, marginBottom: 18 }}>
         <KpiCard label="Total de sites" value={total} />
         <KpiCard label="Pend. Construção" value={pendConstrucao} />
         <KpiCard label="Pend. Entroncamento" value={pendEntroncamento} />
         <KpiCard label="Construído" value={construido} sub={pct(construido, total) + " do total"} cor={GREEN} />
         <KpiCard label="Entroncado" value={entroncado} sub={pct(entroncado, total) + " do total"} cor={GREEN} />
+        <KpiCard label="Constr. c/ gabinete pendente" value={construidoGabPend} sub={pct(construidoGabPend, construido) + " dos construídos"} cor={AMBER} />
         <KpiCard label="Pend. Licenciamento" value={pendLicenciamento} cor={AMBER} />
         <KpiCard label="Pend. Projeto" value={pendProjeto} sub={pct(pendProjeto, total) + " do total"} cor={RED} />
       </div>
-      <PainelGrafico titulo="Avanço do projeto" subtitulo="Percentual sobre o total de sites no filtro atual · clique em um anel ou coluna para filtrar o detalhe">
+      <PainelGrafico titulo="Avanço do projeto" subtitulo="Clique em um anel ou barra: todos os gráficos, cartões e a tabela passam a mostrar só essa seleção · clique de novo para desmarcar">
         <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(190px, 1fr))", gap: 10, padding: "6px 0 2px" }}>
-          <AnelProgresso ativo={selAnel.includes("construido")} dim={selAnel.length > 0 && !selAnel.includes("construido")} onClick={() => altAnel("construido")} titulo="Construído" valor={construido} total={total} cor={GREEN} sub={`${construido} de ${total} sites`} />
-          <AnelProgresso ativo={selAnel.includes("entroncado")} dim={selAnel.length > 0 && !selAnel.includes("entroncado")} onClick={() => altAnel("entroncado")} titulo="Entroncado" valor={entroncado} total={total} cor={GREEN} sub={`${entroncado} de ${total} sites`} />
-          <AnelProgresso ativo={selAnel.includes("pendprojeto")} dim={selAnel.length > 0 && !selAnel.includes("pendprojeto")} onClick={() => altAnel("pendprojeto")} titulo="Pend. Projeto" valor={pendProjeto} total={total} cor={RED} sub={`${pendProjeto} de ${total} sites`} />
+          <AnelProgresso {...anel("construido")} titulo="Construído" valor={aConstruido} total={aTotal} cor={GREEN} sub={`${aConstruido} de ${aTotal} sites`} />
+          <AnelProgresso {...anel("entroncado")} titulo="Entroncado" valor={aEntroncado} total={aTotal} cor={GREEN} sub={`${aEntroncado} de ${aTotal} sites`} />
+          <AnelProgresso {...anel("construidogab")} titulo="Construído c/ gabinete pendente" valor={aConstrGab} total={aConstruido} cor={AMBER} sub={`${aConstrGab} de ${aConstruido} construídos`} />
+          <AnelProgresso {...anel("pendprojeto")} titulo="Pend. Projeto" valor={aPendProjeto} total={aTotal} cor={RED} sub={`${aPendProjeto} de ${aTotal} sites`} />
         </div>
       </PainelGrafico>
-      <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 18 }}>
-        <PainelGrafico titulo="Sites por EPO" subtitulo="Total no filtro atual"><RankingBar data={epoRanking} coresMap={EPO_CORES} sel={selEpo} onSel={altEpo} /></PainelGrafico>
-        <PainelGrafico titulo="Status de Construção" subtitulo="Distribuição geral"><RankingBar data={statusRanking} coresMap={STATUS_CONST_CORES} sel={selSc} onSel={altSc} /></PainelGrafico>
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(340px, 1fr))", gap: 18 }}>
+        <PainelGrafico titulo="Sites por EPO" subtitulo="Clique para filtrar a página"><RankingBar data={epoRanking} coresMap={EPO_CORES} sel={selEpo} onSel={altEpo} /></PainelGrafico>
+        <PainelGrafico titulo="Status de Construção" subtitulo="Clique para filtrar a página"><RankingBar data={statusRanking} coresMap={STATUS_CONST_CORES} sel={selSc} onSel={altSc} /></PainelGrafico>
+        <PainelGrafico titulo="Status de Gabinete" subtitulo="Clique para filtrar a página"><RankingBar data={gabRanking} coresMap={GAB_CORES} sel={selGab} onSel={altGab} /></PainelGrafico>
       </div>
-      <PainelGrafico titulo="Detalhe de sites" subtitulo={temSel ? `Seleção ativa · ${baseDet.length} site(s)${baseDet.length > 100 ? " (mostrando 100)" : ""}` : `De acordo com os filtros aplicados acima · mostrando até 100 de ${dadosF.length}`}>
-        <ChipsSelecao chips={chips} onLimpar={limparTudo} />
-        <Tabela colunas={[{ key: "site", label: "SITE" }, { key: "cid", label: "Cidade" }, { key: "etapa", label: "Etapa" }, { key: "sc", label: "Status" }]} linhas={detalheSites} />
+      <PainelGrafico titulo="Detalhe de sites" subtitulo={temSel ? `Seleção ativa · ${base.length} site(s)${base.length > 100 ? " (mostrando 100)" : ""}` : `De acordo com os filtros aplicados acima · mostrando até 100 de ${dadosF.length}`}>
+        <Tabela colunas={[{ key: "site", label: "SITE" }, { key: "cid", label: "Cidade" }, { key: "epo", label: "EPO" }, { key: "etapa", label: "Etapa" }, { key: "sc", label: "Status" }, { key: "gab", label: "Gabinete" }]} linhas={detalheSites} />
       </PainelGrafico>
     </div>
   );
@@ -1276,9 +1310,15 @@ function AbaAno({ dadosSemAno, hojeStr, tipo }) {
   useEffect(() => { limpCol(); limpStatus(); limpEpoA(); }, [anoRef]); // eslint-disable-line
   const dadosF = useMemo(() => dadosSemAno.filter((r) => r[planKey] && yearOf(r[planKey]) === anoRef), [dadosSemAno, anoRef, planKey]);
 
+  // Filtro cruzado: cada gráfico respeita as seleções dos outros (mês/coluna, status, EPO).
+  const dims = [
+    { key: "col", sel: selCol, pred: (r, s) => { const pi = monthIndex(r[planKey]); if (pi === null) return false; return s.some((k) => { const [i, t] = k.split("|"); return pi === Number(i) && (t === "Plan" || r[realStatusKey] === realStatusOk); }); } },
+    { key: "status", sel: selStatus, pred: (r, s) => s.includes(r[realStatusKey] || "Sem status") },
+    { key: "epo", sel: selEpoA, pred: (r, s) => s.includes(r.epo) },
+  ];
   const serie = useMemo(() => {
     const meses = MESES.map((label) => ({ mes: label, Plan: 0, Real: 0 }));
-    dadosF.forEach((r) => {
+    filtrarCruzado(dadosF, dims, "col").forEach((r) => {
       const pi = monthIndex(r[planKey]);
       if (pi !== null) {
         meses[pi].Plan += 1;
@@ -1286,21 +1326,15 @@ function AbaAno({ dadosSemAno, hojeStr, tipo }) {
       }
     });
     return meses;
-  }, [dadosF]); // eslint-disable-line
+  }, [dadosF, selStatus, selEpoA]); // eslint-disable-line
 
-  const totalNoAno = serie.reduce((a, m) => a + m.Plan, 0);
-  const realNoAno = serie.reduce((a, m) => a + m.Real, 0);
-  const statusRanking = useMemoLike(dadosF, (r) => r[realStatusKey] || "Sem status");
-  const epoRanking = useMemoLike(dadosF, (r) => r.epo);
+  const baseTabela = filtrarCruzado(dadosF, dims).filter((r) => r[planKey]);
+  const totalNoAno = baseTabela.length;
+  const realNoAno = baseTabela.filter((r) => r[realStatusKey] === realStatusOk).length;
+  const statusRanking = countBy(filtrarCruzado(dadosF, dims, "status"), (r) => r[realStatusKey] || "Sem status");
+  const epoRanking = countBy(filtrarCruzado(dadosF, dims, "epo"), (r) => r.epo);
   const totalComPlan = dadosF.length;
   const temSel = selCol.length + selStatus.length + selEpoA.length > 0;
-  const passaCol = (r) => {
-    if (!selCol.length) return true;
-    const pi = monthIndex(r[planKey]);
-    if (pi === null) return false;
-    return selCol.some((k) => { const [i, t] = k.split("|"); return pi === Number(i) && (t === "Plan" || r[realStatusKey] === realStatusOk); });
-  };
-  const baseTabela = dadosF.filter((r) => r[planKey] && passaCol(r) && (!selStatus.length || selStatus.includes(r[realStatusKey] || "Sem status")) && (!selEpoA.length || selEpoA.includes(r.epo)));
   const tabela = baseTabela.slice(0, 100);
   const destaque = (i, t) => (selCol.length ? (selCol.includes(`${i}|${t}`) ? 1 : 0.22) : 1);
   const chips = [
@@ -1317,11 +1351,12 @@ function AbaAno({ dadosSemAno, hojeStr, tipo }) {
           Exibindo todos os sites com data Plan em <b style={{ color: TEXT }}>{anoRef}</b> · o filtro "Ano de implantação" do topo não se aplica a esta aba
         </div>
       </div>
+      <ChipsSelecao chips={chips} onLimpar={limparTudo} />
       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(140px, 1fr))", gap: 12, marginBottom: 18 }}>
-        <KpiCard label="Sites no ano (Plan)" value={totalNoAno} />
+        <KpiCard label={temSel ? "Sites na seleção (Plan)" : "Sites no ano (Plan)"} value={totalNoAno} />
         <KpiCard label={tituloReal} value={realNoAno} sub={pct(realNoAno, totalNoAno) + " do planejado"} cor={GREEN} />
       </div>
-      <PainelGrafico titulo={`${tipo === "construcao" ? "Construção" : "Entroncamento"} — Plan x Real por mês`} subtitulo="Plan = planejado para o mês · Real = já concluído hoje, independente de quando · clique em uma coluna para ver só os sites dela no detalhe">
+      <PainelGrafico titulo={`${tipo === "construcao" ? "Construção" : "Entroncamento"} — Plan x Real por mês`} subtitulo="Plan = planejado para o mês · Real = já concluído hoje, independente de quando · clique em uma coluna e a página inteira passa a mostrar só esse mês">
         <ResponsiveContainer width="100%" height={270}>
           <ComposedChart data={serie} margin={{ left: -10 }}>
             <CartesianGrid stroke={BORDER} vertical={false} />
@@ -1341,12 +1376,11 @@ function AbaAno({ dadosSemAno, hojeStr, tipo }) {
         </ResponsiveContainer>
       </PainelGrafico>
       <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 18 }}>
-        <PainelGrafico titulo="Status" subtitulo="Distribuição no filtro atual · clique para filtrar o detalhe"><RankingBar data={statusRanking} coresMap={coresStatus} sel={selStatus} onSel={altStatus} /></PainelGrafico>
-        <PainelGrafico titulo="Ranking por EPO" subtitulo="Total no filtro atual · clique para filtrar o detalhe"><RankingBar data={epoRanking} coresMap={EPO_CORES} sel={selEpoA} onSel={altEpoA} /></PainelGrafico>
+        <PainelGrafico titulo="Status" subtitulo="Clique para filtrar a página"><RankingBar data={statusRanking} coresMap={coresStatus} sel={selStatus} onSel={altStatus} /></PainelGrafico>
+        <PainelGrafico titulo="Ranking por EPO" subtitulo="Clique para filtrar a página"><RankingBar data={epoRanking} coresMap={EPO_CORES} sel={selEpoA} onSel={altEpoA} /></PainelGrafico>
       </div>
       <PainelGrafico titulo="Detalhe de sites" subtitulo={temSel ? `Seleção ativa · ${baseTabela.length} site(s)${baseTabela.length > 100 ? " (mostrando 100)" : ""}` : `De acordo com os filtros aplicados acima · mostrando até 100 de ${totalComPlan}`}>
-        <ChipsSelecao chips={chips} onLimpar={limparTudo} />
-        <Tabela colunas={[{ key: "site", label: "SITE" }, { key: "cid", label: "Cidade" }, { key: "etapa", label: "Etapa" }, { key: realStatusKey, label: "Status" }]} linhas={tabela} />
+        <Tabela colunas={[{ key: "site", label: "SITE" }, { key: "cid", label: "Cidade" }, { key: "epo", label: "EPO" }, { key: "etapa", label: "Etapa" }, { key: realStatusKey, label: "Status" }]} linhas={tabela} />
       </PainelGrafico>
     </div>
   );
@@ -1579,13 +1613,23 @@ function AbaMes({ dadosF, dadosTodos, hojeStr, anosFiltro, tipo }) {
   }, [anosFiltro]); // eslint-disable-line
 
   const doMes = dadosF.filter((r) => yearOf(r[planKey]) === anoSel && monthIndex(r[planKey]) === mesSel);
-  const concluidos = doMes.filter((r) => r[statusKey] === statusOk).length;
-  const pendentes = doMes.length - concluidos;
-
-  const statusRanking = useMemoLike(doMes, (r) => r[statusKey] || "Sem status");
   const [selSt, altSt, limpSt] = useSelecao();
-  useEffect(() => { limpSt(); }, [mesSel, anoSel]); // eslint-disable-line
-  const baseDet = selSt.length ? doMes.filter((r) => selSt.includes(r[statusKey] || "Sem status")) : doMes;
+  const [selEpoM, altEpoM, limpEpoM] = useSelecao();
+  useEffect(() => { limpSt(); limpEpoM(); }, [mesSel, anoSel]); // eslint-disable-line
+  // Filtro cruzado entre Status e EPO: cartões, tabela e mapa seguem a seleção.
+  const dims = [
+    { key: "status", sel: selSt, pred: (r, s) => s.includes(r[statusKey] || "Sem status") },
+    { key: "epo", sel: selEpoM, pred: (r, s) => s.includes(r.epo) },
+  ];
+  const baseDet = filtrarCruzado(doMes, dims);
+  const concluidos = baseDet.filter((r) => r[statusKey] === statusOk).length;
+  const pendentes = baseDet.length - concluidos;
+  const statusRanking = countBy(filtrarCruzado(doMes, dims, "status"), (r) => r[statusKey] || "Sem status");
+  const epoRankingM = countBy(filtrarCruzado(doMes, dims, "epo"), (r) => r.epo);
+  const chipsM = [
+    ...selSt.map((e) => ({ label: `Status: ${e}`, rm: () => altSt(e) })),
+    ...selEpoM.map((e) => ({ label: `EPO: ${e}`, rm: () => altEpoM(e) })),
+  ];
   const coresStatus = tipo === "construcao" ? STATUS_CONST_CORES : STATUS_ENTR_CORES;
 
   return (
@@ -1597,19 +1641,22 @@ function AbaMes({ dadosF, dadosTodos, hojeStr, anosFiltro, tipo }) {
           Exibindo <b style={{ color: TEXT }}>{MESES[mesSel]}/{anoSel}</b>
         </div>
       </div>
+      <ChipsSelecao chips={chipsM} onLimpar={() => { limpSt(); limpEpoM(); }} />
       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(140px, 1fr))", gap: 12, marginBottom: 18 }}>
-        <KpiCard label="Planejados no mês" value={doMes.length} />
-        <KpiCard label="Concluídos" value={concluidos} sub={pct(concluidos, doMes.length) + " do mês"} cor={GREEN} />
+        <KpiCard label="Planejados no mês" value={baseDet.length} />
+        <KpiCard label="Concluídos" value={concluidos} sub={pct(concluidos, baseDet.length) + (chipsM.length ? " da seleção" : " do mês")} cor={GREEN} />
         <KpiCard label="Ainda pendentes" value={pendentes} cor={RED} />
       </div>
-      <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 18 }}>
-        <PainelGrafico titulo="Status no mês" subtitulo="Sites planejados para este mês · clique para filtrar o detalhe"><RankingBar data={statusRanking} coresMap={coresStatus} sel={selSt} onSel={altSt} /></PainelGrafico>
-        <PainelGrafico titulo="Detalhe" subtitulo={selSt.length ? `Seleção ativa · ${baseDet.length} site(s)` : "Sites do mês de referência"}>
-          <ChipsSelecao chips={selSt.map((e) => ({ label: `Status: ${e}`, rm: () => altSt(e) }))} onLimpar={limpSt} />
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(300px, 1fr))", gap: 18 }}>
+        <PainelGrafico titulo="Status no mês" subtitulo="Clique para filtrar a página"><RankingBar data={statusRanking} coresMap={coresStatus} sel={selSt} onSel={altSt} /></PainelGrafico>
+        <PainelGrafico titulo="Ranking por EPO" subtitulo="Clique para filtrar a página"><RankingBar data={epoRankingM} coresMap={EPO_CORES} sel={selEpoM} onSel={altEpoM} /></PainelGrafico>
+      </div>
+      <div>
+        <PainelGrafico titulo="Detalhe" subtitulo={chipsM.length ? `Seleção ativa · ${baseDet.length} site(s)` : "Sites do mês de referência"}>
           <Tabela colunas={[{ key: "site", label: "SITE" }, { key: "epo", label: "EPO" }, { key: statusKey, label: "Status" }, { key: "cid", label: "Cidade" }]} linhas={baseDet.slice(0, 100)} />
         </PainelGrafico>
       </div>
-      <MapaSites sites={doMes} dadosTodos={dadosTodos} modoInicial={tipo === "construcao" ? "sc" : "se"} rotulo={`${MESES[mesSel]}/${anoSel}`} />
+      <MapaSites sites={baseDet} dadosTodos={dadosTodos} modoInicial={tipo === "construcao" ? "sc" : "se"} rotulo={`${MESES[mesSel]}/${anoSel}`} />
     </div>
   );
 }
@@ -1639,7 +1686,6 @@ function AbaLancamento({ dadosF, anosFiltro }) {
     return meses;
   }, [dadosF, eposPresentes, anosFiltro]);
 
-  const totalGeral = serie.reduce((acc, m) => acc + eposPresentes.reduce((a, e) => a + (m[e] || 0), 0), 0);
   const [selSeg, altSeg, limpSeg] = useSelecao();
   const baseDet = dadosF.filter((r) => {
     const mi = monthIndex(r.cp);
@@ -1647,12 +1693,16 @@ function AbaLancamento({ dadosF, anosFiltro }) {
     if (anosFiltro !== null && !anosFiltro.includes(yearOf(r.cp))) return false;
     return !selSeg.length || selSeg.some((k) => { const [i, e] = k.split("|"); return mi === Number(i) && r.epo === e; });
   }).map((r) => ({ ...r, cpD: formatDateBR(r.cp) }));
+  const totalGeral = selSeg.length
+    ? baseDet.reduce((a, r) => a + (r.lanc || 0), 0)
+    : serie.reduce((acc, m) => acc + eposPresentes.reduce((a, e) => a + (m[e] || 0), 0), 0);
 
   return (
     <div>
+      <ChipsSelecao chips={selSeg.map((k) => { const [i, e] = k.split("|"); return { label: `${MESES[Number(i)]} · ${e}`, rm: () => altSeg(k) }; })} onLimpar={limpSeg} />
       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(140px, 1fr))", gap: 12, marginBottom: 18 }}>
-        <KpiCard label="Total lançado no ano" value={totalGeral} />
-        <KpiCard label="EPOs no filtro atual" value={eposPresentes.length} />
+        <KpiCard label={selSeg.length ? "Total lançado na seleção" : "Total lançado no ano"} value={totalGeral} />
+        <KpiCard label={selSeg.length ? "Sites na seleção" : "EPOs no filtro atual"} value={selSeg.length ? baseDet.length : eposPresentes.length} />
       </div>
       <PainelGrafico titulo="Lançamento mensal" subtitulo={eposPresentes.length === 1 ? `Somente EPO ${eposPresentes[0]} (filtro ativo)` : "Soma de todas as EPOs, mês a mês (mês da Construção Plan) · clique em uma coluna para filtrar o detalhe"}>
         <ResponsiveContainer width="100%" height={300}>
@@ -1672,7 +1722,6 @@ function AbaLancamento({ dadosF, anosFiltro }) {
         </ResponsiveContainer>
       </PainelGrafico>
       <PainelGrafico titulo="Detalhe de sites" subtitulo={selSeg.length ? `Seleção ativa · ${baseDet.length} site(s)` : `Sites com lançamento no filtro atual · ${baseDet.length}`}>
-        <ChipsSelecao chips={selSeg.map((k) => { const [i, e] = k.split("|"); return { label: `${MESES[Number(i)]} · ${e}`, rm: () => altSeg(k) }; })} onLimpar={limpSeg} />
         <Tabela colunas={[{ key: "site", label: "SITE" }, { key: "cid", label: "Cidade" }, { key: "epo", label: "EPO" }, { key: "cpD", label: "Construção Plan" }, { key: "lanc", label: "Lançamento" }]} linhas={baseDet.slice(0, 100)} />
       </PainelGrafico>
     </div>
