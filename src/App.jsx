@@ -73,6 +73,7 @@ const TABS = [
   { id: "entroncamentoMes", label: "Entroncamento · Mês" },
   { id: "lancamento", label: "Lançamento" },
   { id: "analises", label: "Análises" },
+  { id: "prioridade", label: "Prioridade construção" },
   { id: "consulta", label: "Consulta" },
   { id: "comparativo", label: "Comparativo" },
 ];
@@ -738,6 +739,7 @@ function Dashboard({ sessao, onLogout, usuarios, onUsuariosChange }) {
         {aba === "entroncamentoMes" && <AbaMes {...ctx} tipo="entroncamento" />}
         {aba === "lancamento" && <AbaLancamento {...ctx} />}
         {aba === "analises" && <AbaAnalises {...ctx} />}
+        {aba === "prioridade" && <AbaPrioridade {...ctx} />}
         {aba === "consulta" && <AbaConsulta {...ctx} />}
         {aba === "comparativo" && <AbaComparativo {...ctx} />}
         </div>
@@ -1346,6 +1348,188 @@ function AbaAno({ dadosSemAno, hojeStr, tipo }) {
         <ChipsSelecao chips={chips} onLimpar={limparTudo} />
         <Tabela colunas={[{ key: "site", label: "SITE" }, { key: "cid", label: "Cidade" }, { key: "etapa", label: "Etapa" }, { key: realStatusKey, label: "Status" }]} linhas={tabela} />
       </PainelGrafico>
+    </div>
+  );
+}
+
+/* ---------------- Aba: Prioridade de construção (antecipar por gabinete + anel) ---------------- */
+
+const PRIO_CLASSES = [
+  { id: "antecipar", label: "Antecipar", cor: GREEN, desc: "Gabinete pronto/previsto bem antes da construção Plan" },
+  { id: "premissa", label: "Dentro da premissa", cor: AMBER, desc: "Gabinete e construção próximos" },
+  { id: "depois", label: "Gabinete depois da construção", cor: RED, desc: "Construção Plan na frente do gabinete" },
+  { id: "semprev", label: "Sem previsão de gabinete", cor: TEXT_FAINT, desc: "Sem data de gabinete na planilha" },
+];
+const PRIO_COR = { antecipar: GREEN, premissa: AMBER, depois: RED, semprev: TEXT_FAINT, construido: TEXT_MUTED, semplan: TEXT_FAINT };
+const PRIO_ROTULO = { antecipar: "Antecipar", premissa: "Dentro da premissa", depois: "Gabinete depois", semprev: "Sem previsão de gabinete", construido: "Já construído", semplan: "Sem data Plan" };
+
+function mesesEntreDatas(a, b) {
+  return (parseInt(b.slice(0, 4), 10) * 12 + parseInt(b.slice(5, 7), 10)) - (parseInt(a.slice(0, 4), 10) * 12 + parseInt(a.slice(5, 7), 10));
+}
+function prioInfoGab(r, hojeStr) {
+  const pronto = r.gab === "GABINETE OK";
+  const ref = pronto ? (r.gabData && r.gabData <= hojeStr ? r.gabData : hojeStr) : (r.gabData || null);
+  return { pronto, ref };
+}
+function prioClassificar(r, hojeStr, n) {
+  const g = prioInfoGab(r, hojeStr);
+  if (r.sc === "CONSTRUÍDO") return { classe: "construido", diff: null, g };
+  if (!r.cp) return { classe: "semplan", diff: null, g };
+  if (!g.ref) return { classe: "semprev", diff: null, g };
+  const diff = mesesEntreDatas(g.ref, r.cp);
+  return { classe: diff >= n ? "antecipar" : diff >= 0 ? "premissa" : "depois", diff, g };
+}
+function prioEtapa(r) {
+  const e = String(r.etapa || "").toUpperCase();
+  if (e === "OT") return 1;
+  if (e.includes("VENDOR")) return 2;
+  return 3;
+}
+const anelValido = (a) => a && !["Não informado", "-", "—"].includes(String(a).trim());
+
+function AbaPrioridade({ dadosSemAno, dadosTodos, hojeStr }) {
+  const [n, setN] = useState(3);
+  const [selClasse, altClasse, limpClasse] = useSelecao();
+  const [selEtapa, altEtapa, limpEtapa] = useSelecao();
+  const [siteSel, setSiteSel] = useState(null);
+  const detRef = useRef(null);
+
+  const ativo = (r) => r.sc !== "CANCELADO" && r.se !== "CANCELADO";
+
+  const cand = useMemo(() => {
+    const vistos = new Map();
+    dadosSemAno.forEach((r) => { if (["ANÁLISE PROJETO", "ATUANDO"].includes(r.sc) && ativo(r) && r.cp) vistos.set(r.site, r); });
+    const porAnel = new Map();
+    (dadosTodos || []).forEach((r) => { if (ativo(r) && anelValido(r.anel)) { if (!porAnel.has(r.anel)) porAnel.set(r.anel, new Map()); porAnel.get(r.anel).set(r.site, r); } });
+    const ordemClasse = { antecipar: 0, premissa: 1, depois: 2, semprev: 3 };
+    return [...vistos.values()].map((r) => {
+      const c = prioClassificar(r, hojeStr, n);
+      let anelTot = 1, anelAptos = c.classe === "antecipar" ? 1 : 0;
+      if (anelValido(r.anel) && porAnel.has(r.anel)) {
+        const irmaos = [...porAnel.get(r.anel).values()];
+        anelTot = irmaos.length;
+        anelAptos = irmaos.filter((x) => x.sc !== "CONSTRUÍDO" && prioClassificar(x, hojeStr, n).classe === "antecipar").length;
+      }
+      return { r, ...c, prio: prioEtapa(r), anelTot, anelAptos };
+    }).sort((a, b) => (ordemClasse[a.classe] - ordemClasse[b.classe]) || (a.prio - b.prio) || ((b.diff ?? -99) - (a.diff ?? -99)) || String(a.r.site).localeCompare(String(b.r.site)));
+  }, [dadosSemAno, dadosTodos, hojeStr, n]);
+
+  const contagem = (id) => cand.filter((x) => x.classe === id).length;
+  const filtrados = cand.filter((x) => (!selClasse.length || selClasse.includes(x.classe)) && (!selEtapa.length || selEtapa.includes(String(x.prio))));
+  const mostrados = filtrados.slice(0, 300);
+  const sel = siteSel ? cand.find((x) => x.r.site === siteSel) : null;
+
+  // Anel do site aberto: todos os sites (menos cancelados), ignorando os filtros do topo.
+  const anelDet = useMemo(() => {
+    if (!sel) return null;
+    const r0 = sel.r;
+    const m = new Map();
+    if (anelValido(r0.anel)) (dadosTodos || []).forEach((r) => { if (r.anel === r0.anel && ativo(r)) m.set(r.site, r); });
+    m.set(r0.site, r0);
+    const lista = [...m.values()].map((r) => ({ r, ...prioClassificar(r, hojeStr, n), prio: prioEtapa(r) }))
+      .sort((a, b) => (a.r.cp || "9999").localeCompare(b.r.cp || "9999") || String(a.r.site).localeCompare(String(b.r.site)));
+    return { nome: anelValido(r0.anel) ? r0.anel : null, lista, sites: lista.map((x) => x.r) };
+  }, [sel, dadosTodos, hojeStr, n]); // eslint-disable-line
+
+  useEffect(() => { if (sel && detRef.current) detRef.current.scrollIntoView({ behavior: "smooth", block: "start" }); }, [siteSel]); // eslint-disable-line
+
+  const fmtMes = (d) => (d ? `${d.slice(5, 7)}/${d.slice(0, 4)}` : "—");
+  const gabTxt = (x) => (x.g.pronto ? `Pronto${x.r.gabData && x.r.gabData <= hojeStr ? " em " + fmtMes(x.r.gabData) : ""}` : x.g.ref ? `Previsto ${fmtMes(x.g.ref)}` : (x.r.gab || "—"));
+  const Etq = ({ classe }) => <span style={{ color: PRIO_COR[classe], fontWeight: 700 }}>{PRIO_ROTULO[classe]}</span>;
+
+  function baixar() {
+    const cab = ["Prioridade", "Classificação", "SITE", "Cidade", "EPO", "Etapa", "Status construção", "Construção Plan", "Gabinete", "Diferença (meses)", "Anel", "Sites no anel", "Aptos no anel"];
+    const linhas = filtrados.map((x) => [x.prio, PRIO_ROTULO[x.classe], x.r.site, x.r.cid, x.r.epo, x.r.etapa, x.r.sc, formatDateBR(x.r.cp), gabTxt(x), x.diff ?? "", x.r.anel, x.anelTot, x.anelAptos]);
+    const csv = "\uFEFF" + [cab, ...linhas].map((l) => l.map((v) => String(v ?? "").replace(/;/g, ",").replace(/\n/g, " ")).join(";")).join("\r\n");
+    const url = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8;" }));
+    const a = document.createElement("a");
+    a.href = url; a.download = `prioridade_construcao_${hojeStr}.csv`;
+    document.body.appendChild(a); a.click(); document.body.removeChild(a); URL.revokeObjectURL(url);
+  }
+
+  return (
+    <div>
+      <div style={{ display: "flex", alignItems: "center", gap: 14, marginBottom: 14, flexWrap: "wrap" }}>
+        <FiltroSelect label="Diferença mínima gabinete → construção" value={String(n)} onChange={(v) => setN(parseInt(v, 10))} options={[1, 2, 3, 4, 5, 6, 8, 10, 12].map(String)} renderLabel={(v) => `${v} ${v === "1" ? "mês" : "meses"}`} />
+        <button onClick={baixar} className="btn-hover" style={botaoSecundario}>Exportar lista (CSV)</button>
+        <div style={{ fontSize: 12, color: TEXT_MUTED, flex: 1, minWidth: 260 }}>
+          Candidatos: sites em <b style={{ color: TEXT }}>Análise Projeto</b> ou <b style={{ color: TEXT }}>Atuando</b>, sem cancelados. Respeita EPO e demais filtros do topo, menos o Ano de implantação. A diferença é calculada em meses entre a data do gabinete (pronto = hoje) e a construção Plan.
+        </div>
+      </div>
+
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(200px, 1fr))", gap: 12, marginBottom: 14 }}>
+        {PRIO_CLASSES.map((c) => (
+          <div key={c.id} onClick={() => altClasse(c.id)} style={{ cursor: "pointer", opacity: selClasse.length && !selClasse.includes(c.id) ? 0.4 : 1, outline: selClasse.includes(c.id) ? `2px solid ${c.cor}` : "none", borderRadius: 12 }}>
+            <KpiCard label={c.label} value={contagem(c.id)} sub={c.desc} cor={c.cor} />
+          </div>
+        ))}
+      </div>
+
+      <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginBottom: 12, alignItems: "center" }}>
+        <span style={{ fontSize: 12, color: TEXT_MUTED }}>Etapa:</span>
+        {[["1", "1ª · OT"], ["2", "2ª · RFI VENDOR+TX"], ["3", "3ª · demais"]].map(([k, l]) => (
+          <button key={k} onClick={() => altEtapa(k)} className="btn-hover" style={{ ...botaoSecundario, borderColor: selEtapa.includes(k) ? GREEN : BORDER, color: selEtapa.includes(k) ? GREEN : TEXT }}>{l}</button>
+        ))}
+        {(selClasse.length > 0 || selEtapa.length > 0) && <button onClick={() => { limpClasse(); limpEtapa(); }} className="btn-hover" style={botaoSecundario}>Limpar filtros</button>}
+      </div>
+
+      <PainelGrafico titulo={`Sites candidatos (${filtrados.length})`} subtitulo={`Clique em um site para ver o anel inteiro, o mapa e o status de cada site${filtrados.length > 300 ? " · mostrando os 300 primeiros" : ""}`}>
+        <div style={{ maxHeight: 460, overflow: "auto", border: `1px solid ${BORDER}`, borderRadius: 8 }}>
+          <table className="tbl" style={{ width: "max-content", minWidth: "100%" }}>
+            <thead><tr>{["Prior.", "Classificação", "SITE", "Cidade", "EPO", "Etapa", "Status constr.", "Constr. Plan", "Gabinete", "Dif. (meses)", "Anel", "Aptos no anel"].map((h) => <th key={h} style={{ whiteSpace: "nowrap" }}>{h}</th>)}</tr></thead>
+            <tbody>
+              {mostrados.map((x) => (
+                <tr key={x.r.site} onClick={() => setSiteSel(x.r.site)} style={{ cursor: "pointer", background: siteSel === x.r.site ? "rgba(255,255,255,0.07)" : "transparent" }}>
+                  <td>{x.prio}ª</td>
+                  <td style={{ whiteSpace: "nowrap" }}><Etq classe={x.classe} /></td>
+                  <td style={{ whiteSpace: "nowrap", fontWeight: 600 }}>{x.r.site}</td>
+                  <td style={{ whiteSpace: "nowrap" }}>{x.r.cid}</td>
+                  <td style={{ whiteSpace: "nowrap" }}>{x.r.epo}</td>
+                  <td style={{ whiteSpace: "nowrap" }}>{x.r.etapa}</td>
+                  <td style={{ whiteSpace: "nowrap" }}>{x.r.sc}</td>
+                  <td>{formatDateBR(x.r.cp)}</td>
+                  <td style={{ whiteSpace: "nowrap" }}>{gabTxt(x)}</td>
+                  <td>{x.diff ?? "—"}</td>
+                  <td style={{ whiteSpace: "nowrap" }}>{anelValido(x.r.anel) ? x.r.anel : "Sem anel"}</td>
+                  <td style={{ whiteSpace: "nowrap" }}>{x.anelAptos} de {x.anelTot}</td>
+                </tr>
+              ))}
+              {mostrados.length === 0 && <tr><td colSpan={12} style={{ color: TEXT_FAINT, textAlign: "center", padding: 16 }}>Nenhum site com esses filtros.</td></tr>}
+            </tbody>
+          </table>
+        </div>
+      </PainelGrafico>
+
+      <div ref={detRef} style={{ scrollMarginTop: 150 }}>
+        {sel && anelDet && (
+          <PainelGrafico titulo={`${sel.r.site} · ${anelDet.nome ? `Anel ${anelDet.nome}` : "sem anel informado"}`}
+            subtitulo={`${anelDet.lista.length} site(s) no anel (cancelados fora) · ${anelDet.lista.filter((x) => x.classe === "antecipar" && x.r.sc !== "CONSTRUÍDO").length} apto(s) para antecipar · ignora os filtros do topo`}>
+            <div style={{ maxHeight: 360, overflow: "auto", border: `1px solid ${BORDER}`, borderRadius: 8, marginBottom: 16 }}>
+              <table className="tbl" style={{ width: "max-content", minWidth: "100%" }}>
+                <thead><tr>{["SITE", "Cidade", "Classificação", "Status constr.", "Etapa", "Constr. Plan", "Gabinete", "Dif. (meses)", "Status entr.", "Licenciamento"].map((h) => <th key={h} style={{ whiteSpace: "nowrap" }}>{h}</th>)}</tr></thead>
+                <tbody>
+                  {anelDet.lista.map((x) => (
+                    <tr key={x.r.site} style={{ background: x.r.site === sel.r.site ? "rgba(255,200,60,0.12)" : "transparent" }}>
+                      <td style={{ whiteSpace: "nowrap", fontWeight: x.r.site === sel.r.site ? 800 : 600 }}>{x.r.site}</td>
+                      <td style={{ whiteSpace: "nowrap" }}>{x.r.cid}</td>
+                      <td style={{ whiteSpace: "nowrap" }}><Etq classe={x.classe} /></td>
+                      <td style={{ whiteSpace: "nowrap" }}>{x.r.sc}</td>
+                      <td style={{ whiteSpace: "nowrap" }}>{x.r.etapa}</td>
+                      <td>{formatDateBR(x.r.cp)}</td>
+                      <td style={{ whiteSpace: "nowrap" }}>{x.classe === "construido" ? "—" : gabTxt(x)}</td>
+                      <td>{x.diff ?? "—"}</td>
+                      <td style={{ whiteSpace: "nowrap" }}>{x.r.se}</td>
+                      <td style={{ whiteSpace: "nowrap" }}>{x.r.compConstr && x.r.compConstr !== "Não informado" ? x.r.compConstr : "—"}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            <MapaSites key={sel.r.site} sites={anelDet.sites} dadosTodos={dadosTodos} modoInicial="sc" rotulo="Prioridade" destaques={new Set([sel.r.site])}
+              subtitulo="Site selecionado com contorno dourado e demais sites do anel · arraste para mover · roda do mouse para zoom" />
+          </PainelGrafico>
+        )}
+      </div>
     </div>
   );
 }
